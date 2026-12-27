@@ -75,6 +75,8 @@ places="$(python3 "$here/server/paths.py" --sh)" || die "voice/server/paths.py d
 eval "$places"
 conf="$KP_CONF" state="$KP_STATE" share="$KP_SHARE" list="$KP_PROJECTS" venv="$KP_VENV"
 units="$HOME/.config/systemd/user"
+command="$HOME/.local/bin/konputer"                         # the short command: konputer uninstall | pair | check
+ours() { [ -f "$command" ] && [ ! -L "$command" ] && grep -q '^# made by voice/install.sh' "$command"; }
 
 has_services() { have systemctl && systemctl --user show-environment >/dev/null 2>&1; }
 find_claude() {                  # the setting that is there wins, then the PATH, then where its own installer puts it
@@ -110,6 +112,7 @@ if [ "$mode" = uninstall ]; then
     rm -f "${state:?}/server.pid"
     # Only a folder that Python itself marked as a venv.
     [ ! -f "$venv/pyvenv.cfg" ] || { rm -rf "${share:?}/venv"; echo "  Python packages removed"; }
+    ! ours || { rm -f "${command:?}"; echo "  the konputer command removed"; }
     echo "Kept: $conf, $list, $state and downloaded voices in $share"
     exit 0
 fi
@@ -266,6 +269,7 @@ if [ -f "$conf" ]; then echo "  keep your settings and key"; else echo "  write 
 [ "$ai" = "$now_ai" ] || echo "  let $ai_name answer"
 [ ${#folders[@]} = 0 ] || echo "  list these projects in $list: ${folders[*]}"
 [ $packages = 0 ] || echo "  put Python packages in $venv, nowhere else"
+[ -e "$command" ] || [ -L "$command" ] || echo "  add a short command, konputer: $command"
 [ "$speech" = typing ] || echo "  download the speech model, if it is not here"
 ! wants voices || echo "  download one reading voice (its training data is licensed for research; the program, Piper, is GPL-3)"
 ! wants local || echo "  run Ollama as a service, limited to 5 GB of memory"
@@ -328,6 +332,23 @@ PY
     echo "  voice: downloaded"
 fi
 
+if ours || { [ ! -e "$command" ] && [ ! -L "$command" ]; }; then
+    mkdir -p "$(dirname "$command")"
+    # Its own new file, then the name: uninstall may be running from the old one.
+    { printf '#!/bin/bash\n# made by voice/install.sh, and removed by konputer uninstall\napp=%q\n' "$here/install.sh"
+      cat <<'SH'
+case "${1:-}" in
+    uninstall|pair|check) mode="$1"; shift; exec bash "$app" "--$mode" "$@" ;;
+    *) printf '%s\n' "konputer pair        a new link for a phone or browser" "konputer check       what is here and what is missing" \
+                     "konputer uninstall   removes it, and keeps your settings and history"
+       case "${1:-}" in ""|help|-h|--help) ;; *) exit 2 ;; esac ;;
+esac
+SH
+    } >"$command.new"
+    chmod 755 "$command.new"
+    if ours && cmp -s "$command.new" "$command"; then rm -f "$command.new"; else mv -f "$command.new" "$command"; echo "  konputer: a command now"; fi
+else echo "  $command is something else, so it stays as it is"; fi
+
 python="$(best_python)"
 add_service() {                  # add_service UNIT COMMAND...  ->  write it for this folder, start it, restart it only when it changed
     local u="$1" did
@@ -376,7 +397,11 @@ echo "Open this to begin:"
 address="$(origin "$where")" || die "The server works, but the address for a phone was not found. See: python3 $package/doctor.py"
 "$python" "$package/steps.py" pair "$address"
 [ "$ai" = claude ] || [ "$ai" = "$now_ai" ] || echo "OpenCode uses the AI you set up in it. No answers? Run:  opencode auth login"
-echo "Another link:  voice/install.sh --pair      Something wrong:  python3 tools/package/doctor.py"
+if ours; then
+    kp=konputer; [ "$(type -P konputer || true)" = "$command" ] || kp="$command"
+    echo "Another link:  $kp pair      Remove it:  $kp uninstall"
+else echo "Another link:  voice/install.sh --pair      Remove it:  voice/install.sh --uninstall"; fi
+echo "Something wrong:  python3 $package/doctor.py"
 if [ $service = 1 ] && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = no ]; then
     echo "It stops when you log out. To keep it running:  loginctl enable-linger"
 fi

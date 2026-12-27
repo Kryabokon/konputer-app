@@ -1161,6 +1161,7 @@ body:has(#pickerPanel:not([hidden])):has(#termKbd:not([hidden])) #pickerPanel { 
 #draftWords { display: none; }
 .composer.drafting.keys #draftWords { display: flex; grid-row: 3; grid-column: 3; align-self: stretch; min-width: 0; border: 1px solid var(--line-2); background: var(--surface); touch-action: none; }
 .composer.drafting.keys #send { grid-column: 4; }
+@media (hover: hover) and (pointer: fine) { .composer.drafting.keys #draftWords { display: none; } .composer.drafting.keys #send { grid-column: 3 / -1; } }      /* a mouse and real keys: no suggestions (the human, session 35) */
 #draftWords button { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--fg-soft); font-size: var(--fs-0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #draftWords button:nth-child(2) { color: var(--ph); border: solid var(--line-2); border-width: 0 1px; }
 #draftWords button:active:not(:disabled) { background: var(--ph); color: var(--bg); text-shadow: none; }

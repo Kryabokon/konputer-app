@@ -35,9 +35,11 @@ It never uses sudo. If your system lacks something, it prints the command and yo
 **The microphone:** browsers give a page the microphone only over https, or on the same computer. The installer's "home" and
 "anywhere" choices both use https. At home the certificate is made on your computer, so the browser warns you the first time.
 
-    voice/install.sh --pair              a new link for a phone
+    konputer pair                        a new link for a phone
     python3 tools/package/doctor.py      says in plain words what is wrong
-    voice/install.sh --uninstall         removes it, and keeps your settings and history
+    konputer uninstall                   removes it, and keeps your settings and history
+
+"Command not found"? Open a new terminal, or use `~/.local/bin/konputer`.
 
 No systemd? Add `--no-service`. The server then starts once, in the background, and does not come back after a restart: run the same
 command again.
