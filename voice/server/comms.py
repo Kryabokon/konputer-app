@@ -38,6 +38,7 @@ import intent  # noqa: E402
 import prompts  # noqa: E402
 import skills  # noqa: E402
 import facts  # noqa: E402
+import signin  # noqa: E402
 import hooks  # noqa: E402
 import safety  # noqa: E402
 import replylint  # noqa: E402
@@ -333,10 +334,10 @@ def spoken_rules(verbosity: str) -> str:
 PERSONA_FILE = STATE_DIR / 'persona.json'
 PERSONA_KEYS = ('humor', 'directness', 'warmth', 'initiative', 'persistence',      # personality
                 'detail', 'casual')                                                # style. Both are tone: these reach the prompts
-DIAL_KEYS = PERSONA_KEYS + ('local', 'updates', 'clean')                       # + function: code reads their number
+DIAL_KEYS = PERSONA_KEYS + ('updates', 'clean')                                # + function: code reads their number
 DIAL_LABELS = {'clean': 'Transcript'}                    # a dial shown under another name than its key
 PERSONA_DEFAULTS = {'humor': 30, 'directness': 70, 'warmth': 50, 'initiative': 50, 'persistence': 50, 'detail': 40, 'casual': 40,
-                    'local': 50, 'updates': 50, 'clean': 100}
+                    'updates': 50, 'clean': 100}
 # per dial, what low (<34), medium and high (>=67) mean to a model. No parentheses: the desk
 # path appends this as a "(...)" tail that _PHONE_TAIL strips back off the screen.
 _PERSONA_GUIDE = {
@@ -821,7 +822,7 @@ def dials_verb(text: str):
     """"Show me the dials": every dial, working, right under the reply — no model, no menu."""
     if len((text or '').split()) > 20 or not _DIALS_ASK.search(text or ''):
         return None
-    ids = ('pHumor', 'pDirectness', 'pWarmth', 'pInitiative', 'pPersistence', 'pDetail', 'pCasual', 'pLocal', 'pUpdates', 'pClean')
+    ids = ('pHumor', 'pDirectness', 'pWarmth', 'pInitiative', 'pPersistence', 'pDetail', 'pCasual', 'pUpdates', 'pClean')
     return 'Here are the dials; slide them right here. ' + ''.join(f'[[show:{i}]]' for i in ids)
 
 
@@ -851,7 +852,7 @@ def guide_verb(text: str):
     return (f"The {name} [[show:{e['id']}]] is {where}." + (f' {what}' if what else '')).strip()
 
 
-_DIAL = r'(humou?r|directness|detail|details|warmth|initiative|persistence|casual|local(?:\s+(?:share|model|dial))?|updates?|progress|transcript|clean(?:\s*up)?|cleanup)'
+_DIAL = r'(humou?r|directness|detail|details|warmth|initiative|persistence|casual|updates?|progress|transcript|clean(?:\s*up)?|cleanup)'
 _PCT = r'(\d{1,3})(?:\s*%|\s+percent|\s+per\s+cent)?'
 _PV_SET = re.compile(r'^(?:please\s+)?(?:(?:set|make|turn|put)\s+)?(?:the\s+|my\s+)?' + _DIAL +
                      r'(?:\s+(?:dial|level|setting))?(?:\s+(?:to|at)|\s*:)?\s+' + _PCT + r'(?:\s+please)?$')
@@ -866,7 +867,6 @@ _PV_SHOW = re.compile(r'^(?:(?:show|read|list|what\s+are|what\s+is|what\'s)\s+(?
 def _dial_key(word: str) -> str:
     w = word.lower()
     return ('humor' if w.startswith('hum') else 'detail' if w.startswith('detail')
-            else 'local' if w.startswith('local')
             else 'updates' if w.startswith('update') or w.startswith('progress')
             else 'clean' if w.startswith(('clean', 'transcript')) else w)
 
@@ -1476,6 +1476,9 @@ ACK_ASK = ('[Claude will handle this request. Your job: from the project notes a
            'or conversation is about the same thing, reply exactly NOTHING]\n\n')
 
 
+ACK_READS = 500       # characters of notes the local model can read in time
+
+
 def handoff_ack(text: str, wrap: bool = False):
     """(line, model): what the local model adds while Claude works — one useful fact from the
     project notes or the conversation, or silence. Never "sending that to Claude": the robot
@@ -1489,6 +1492,10 @@ def handoff_ack(text: str, wrap: bool = False):
     if CONF.get('LOCAL_ASIDES', '1') == '0':
         return '', ''
     out, m = [], local_model()
+    # On this CPU the model reads about 25 tokens a second. The notes alone are ~700, so the note always ran out of its
+    # six seconds, and Ollama went on reading for twenty more while the voice needed the processor (session 35).
+    if not cloud.is_cloud(m) and len(local_extra(ACK_ASK + text[:400])) > ACK_READS:
+        return '', ''
     ok = local_stream(ACK_ASK + text[:400], out.append, aside_context(), first_byte_timeout=6,
                       max_tokens=40, sentence_split=False, label='adding what it knows', model=m)
     line = ' '.join(out).strip().strip('"').split('\n')[0].strip()
@@ -1565,7 +1572,7 @@ class ProgressWatch:
         self.last = time.monotonic()
         self.lock = threading.Lock()
         self.done = threading.Event()
-        if self.after > 0 and CONF.get('LOCAL_ASIDES', '1') != '0':
+        if self.after > 0 and CONF.get('LOCAL_ASIDES', '1') != '0' and background_on():
             CtxThread(target=self._run, daemon=True).start()
 
     def _add(self, step: str, heard: bool = False):
@@ -2360,11 +2367,10 @@ def aside_context(turns: int = 16, per: int = 450, total: int = 2600, early: boo
     return '\n'.join(lines)[-total:]
 
 
-# ---- local-first routing --------------------------------------------------------------
-# In 'local' mode the local model takes each turn first: a one-word verdict decides whether it
-# answers (conversation, brainstorming, quick facts) or hands to Claude (files, code, commands,
-# project state, careful work). Local exchanges are kept in a notes file so Claude, on a
-# hand-off, carries on from them instead of starting over. 'claude' mode = the old behaviour.
+# ---- who takes each turn ---------------------------------------------------------------
+# 'claude' = the brain picked for the project answers everything. 'local-only' = the local model does, and Claude only
+# when asked by name. 'relay' = the local model talks, work goes to Claude. Local exchanges are kept in a notes file so
+# Claude, on a hand-off, carries on from them. 'local first' was removed in session 35: this CPU is too slow for it.
 ROUTER_FILE = STATE_DIR / 'router'
 LOCAL_MODEL_FILE = STATE_DIR / 'local-model'
 
@@ -2633,54 +2639,6 @@ def local_try(prompt: str, emit, **kw):
     return 'answered' if ok else 'down'
 
 
-# The second, smaller brain (v498): who takes quick chat and lookups in local first and relay. The local model unless another was picked.
-HELPER_FILE = STATE_DIR / 'helper'
-
-
-def helper_name() -> str:
-    f = scoped(HELPER_FILE)
-    b = f.read_text().strip() if f.is_file() else ''
-    return b if b in BRAINS and b != 'local' and brain_have(b) else 'local'
-
-
-def helper_model(b: str) -> str:
-    """What signs its answers."""
-    return local_model() if b == 'local' else cloud_model_for(b) if b in cloud.PROVIDERS else BRAINS[b]
-
-
-def helper_try(b: str, prompt: str, emit, context: str = '', first_byte_timeout: float = 55, system: str = None, label: str = 'answering') -> str:
-    """local_try on whichever brain helps: 'answered', 'pass' or 'down'."""
-    if b == 'local' or b in cloud.PROVIDERS:
-        return local_try(prompt, emit, context=context, first_byte_timeout=first_byte_timeout, system=system, label=label,
-                         **({} if b == 'local' else {'model': cloud_model_for(b)}))
-    rules = (system or LOCAL_SYS + LOCAL_PROJECT.format(project_name()) + '\n\n' + persona_text()) + ' ' + SIDE_RULES
-    asked = (f'Recent conversation:\n{context}\n\n' if context else '') + prompt
-    words, whole = [], ''
-    try:                                      # a program of its own: one run beside the chat, on Claude's lightest model
-        turn = engines.ENGINES[b](CONF, CONF['PROJECT_DIR'], asked, rules, side=True, thread=CtxThread, **({'model': 'haiku'} if b == 'claude' else {}))
-        for kind, *ev in turn.events(int(first_byte_timeout)):
-            if kind == 'words':
-                words.append(ev[0])
-            elif kind == 'result':
-                whole = ev[0]
-            elif kind == 'ask':
-                ev[0].answer('reject')
-            elif kind == 'late':
-                turn.proc.terminate()
-                return 'down'
-        if turn.finish()[0] != 'ok':
-            return 'down'
-    except (OSError, subprocess.SubprocessError):
-        return 'down'
-    text = (''.join(words) or whole or '').strip()
-    if not text:
-        return 'down'
-    if _GAVE_UP.search(text.replace('\u2019', "'")) or claims(text):
-        return 'pass'
-    emit(speakable(re.sub(r'\s*\bPASS\b[.!]?', '', text)))
-    return 'answered'
-
-
 _FACT_LIMIT = re.compile(r'\b(?:limits?|quota|usage)\b')
 _FACT_LIMIT_ASK = re.compile(r'\b(?:reset|resets|left|used|how much|how close|when|what(?:s| is| are)?)\b')
 
@@ -2725,7 +2683,7 @@ def local_extra(prompt: str) -> str:
 FETCH_SYS = ('You answer a question about a software project from a few lines of its records. Use only '
              'those lines. Answer in one or two short plain sentences, no file names. If the lines do not '
              'answer the question, reply with exactly: PASS')
-ROUTER_MODES = ('local', 'claude', 'local-only', 'relay', 'dictate')
+ROUTER_MODES = ('claude', 'local-only', 'relay', 'dictate')      # local first went in session 35: too slow to go first
 _ROUTER_SAID = {'claude': ('claude only', 'go claude', 'claude mode'),
                 'local': ('local first', 'go local', 'local mode', 'use local first'),
                 'local-only': ('local only', 'only local', 'stay local only'),
@@ -2736,11 +2694,11 @@ _DICTATE_OFF = ('stop dictating', 'stop dictation', 'end dictation', 'stop the d
 
 
 def router_phrase(text: str) -> str:
-    """The mode a whole utterance asks for, or ''. "stop dictating" always means local first."""
+    """The mode a whole utterance asks for, or ''. 'local' is the old local first: set_router says it is gone."""
     low = re.sub(r'[^a-z ]+', ' ', (text or '').lower()).split()
     low = ' '.join(w for w in low if w not in ('konputer', 'computer'))
     if low in _DICTATE_OFF:
-        return 'local'
+        return 'claude'
     return next((mode for mode, said in _ROUTER_SAID.items() if low in said), '')
 
 
@@ -2751,8 +2709,8 @@ def router_mode() -> str:
 
 
 def set_router(mode: str) -> str:
-    scoped_w(ROUTER_FILE).write_text(mode)
-    return {'local': 'Local first: I answer here, and hand work to Claude.',
+    scoped_w(ROUTER_FILE).write_text(mode if mode in ROUTER_MODES else 'claude')
+    return {'local': 'Local first is gone. The brain you picked answers everything.',
             'relay': 'Relay: we talk here, work goes to Claude, and I add a line after its answer.',
             'dictate': 'Dictation: what you say goes into the log with its date and time, word for word. Say "stop dictating" to end.',
             'local-only': 'Local only: I answer everything here; Claude only when you ask for it by name.'
@@ -2815,13 +2773,6 @@ def is_chat(text: str, longest: int = 16) -> bool:
         return False
     parts = [p for p in re.split(r'(?<=[.!?])\s+', t) if p]
     return len(parts) <= 2 and all(_SMALLTALK.match(p) for p in parts)
-
-
-def dial_route(text: str) -> str:
-    """Local first: small talk stays, everything else goes to Claude. The Local dial: 0 sends
-    even that to Claude; higher lets longer small talk stay."""
-    p = get_persona().get('local', 50)
-    return 'local' if p > 0 and is_chat(text, max(8, round(p * 0.18))) else 'claude'
 
 
 def commands_text() -> str:
@@ -3025,13 +2976,15 @@ def local_prewarm(delay: float = 0.0):
     later only pays for its own question. Ollama keeps the evaluated prefix (system prompt +
     recent conversation) and reuses it while the next request starts the same way; reading
     ~650 tokens cold costs this CPU 10–16 s, cached it is ~2 s."""
-    if CONF.get('LOCAL_ASIDES', '1') == '0' or _PREWARM['busy']:
-        return
+    if CONF.get('LOCAL_ASIDES', '1') == '0' or _PREWARM['busy'] or router_mode() not in ('local-only', 'relay'):
+        return                                # it does not talk here: nothing to be ready for
     def run():
         _PREWARM['busy'] = True
         try:
-            if delay:
-                time.sleep(delay)
+            time.sleep(max(delay, 3.0))       # the reply's first sentence asks for its voice within a second or two
+            end = time.monotonic() + 90
+            while voice_busy() and time.monotonic() < end:      # both want the same four cores (session 35)
+                time.sleep(0.5)
             local_stream('ok', lambda _t: None, aside_context(early=True), first_byte_timeout=60, max_tokens=1,
                          label='reading the conversation')
         except Exception:
@@ -4290,7 +4243,36 @@ def piper_wav(text: str, rate: float) -> bytes:
         return level_wav(buf.getvalue())
 
 
+_VOICE_USE = {'making': 0, 'until': 0.0}
+_VOICE_USE_LOCK = threading.Lock()
+
+
+def voice_busy() -> bool:
+    """Is a sentence being made, or still playing on the phone (by its length), or only just over?"""
+    return _VOICE_USE['making'] > 0 or time.monotonic() < _VOICE_USE['until'] + 1.5
+
+
+def wav_seconds(wav: bytes) -> float:
+    import io
+    import wave
+    with wave.open(io.BytesIO(wav)) as r:
+        return r.getnframes() / r.getframerate()
+
+
 def tts_wav(text: str, rate: float = 1.0) -> bytes:
+    with _VOICE_USE_LOCK:
+        _VOICE_USE['making'] += 1
+    try:
+        wav = _tts_wav(text, rate)
+        with _VOICE_USE_LOCK:                  # sentences are made ahead and play one after another
+            _VOICE_USE['until'] = max(time.monotonic(), _VOICE_USE['until']) + wav_seconds(wav)
+        return wav
+    finally:
+        with _VOICE_USE_LOCK:
+            _VOICE_USE['making'] -= 1
+
+
+def _tts_wav(text: str, rate: float) -> bytes:
     got = server_voices()
     if not got:
         raise RuntimeError('no voice on this machine')
@@ -4730,7 +4712,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _do_POST(self):
         path = self.path.split('?')[0]
-        if path not in ('/api/turn', '/api/cancel', '/api/preview', '/api/stream', '/api/model', '/api/model-check', '/api/effort', '/api/project', '/api/brains', '/api/router', '/api/local-model', '/api/model-slot', '/api/cloud-provider', '/api/tts',
+        if path not in ('/api/turn', '/api/cancel', '/api/preview', '/api/stream', '/api/model', '/api/model-check', '/api/effort', '/api/project', '/api/brains', '/api/router', '/api/local-model', '/api/model-slot', '/api/cloud-provider', '/api/signin', '/api/tts',
                         '/api/persona', '/api/session', '/api/pair/new', '/api/wrapup', '/api/upload', '/api/capture', '/api/clientlog', '/api/prompt', '/api/skill', '/api/tasks', '/api/lists', '/api/favs'):
             self._json(404, {'error': 'not found'})
             return
@@ -4940,22 +4922,38 @@ class Handler(BaseHTTPRequestHandler):
                 local_prewarm()
             self._json(200, {'local_model': local_model(), 'cloud_provider': cloud_provider(), 'cloud_model': cloud_model()})
             return
-        if path == '/api/brains':                     # {id}: that one answers here from now on; {helper}: that one takes the small things, '' none
+        if path == '/api/brains':                     # {id}: that one answers here from now on; {background}: 'local' or '' (off)
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 1000)) or b'{}')
-                small = 'helper' in body
-                b = str(body['helper'] if small else body.get('id', ''))
+                b = str(body.get('id', ''))
+                back = body.get('background')
             except (ValueError, AttributeError, TypeError):
-                small, b = False, ''
-            if (b not in BRAINS or not brain_have(b) or (small and b == brain_now())) and not (small and not b):
+                b, back = '', None
+            if back in ('', 'local') and (not back or brain_have('local')):
+                background_set(bool(back))
+                log_turn('brain', f'background -> {back or "off"}', 0.0)
+                self._json(200, brains_report())
+                return
+            if b not in BRAINS or not brain_have(b):
                 self._json(400, {'error': 'no such brain here'})
                 return
             if working():                             # the running turn still belongs to the one before
                 self._json(409, {'error': 'It is still working. Switch when it is done.'})
                 return
-            helper_set(b) if small else brain_set(b)
-            log_turn('brain', f'{project_name()} {"helper " if small else ""}-> {b or "none"}', 0.0)
+            brain_set(b)
+            log_turn('brain', f'{project_name()} -> {b}', 0.0)
             self._json(200, brains_report())
+            return
+        if path == '/api/signin':                     # {do: start | state} or {code}: Claude Code's own login (signin.py); the code is never logged
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 4000)) or b'{}')
+                do, given = str(body.get('do', '')), body.get('code')
+            except (ValueError, AttributeError, TypeError):
+                do, given = '', None
+            got = signin.code(str(given)) if given is not None else signin.start(CONF['CLAUDE_BIN']) if do == 'start' else signin.state(CONF['CLAUDE_BIN'])
+            if given is not None or do == 'start':
+                log_turn('signin', ('code ' if given is not None else 'start ') + ('failed' if 'error' in got else 'ok'), 0.0)
+            self._json(200, got)
             return
         if path == '/api/cloud-provider':
             try:
@@ -5216,6 +5214,15 @@ class Handler(BaseHTTPRequestHandler):
             log_turn('key', f'key saved {kc[0]}', time.monotonic() - started)
             return
 
+        if signin.ASKED.match(transcript):            # no model: it may be the one that is signed out
+            self._sse_head()
+            self._sse('transcript', {'text': transcript})
+            self._sse('say', {'text': 'Here is the sign-in for Claude.'})
+            self._sse('say', {'text': '[[mod:signin]]'})
+            self._sse('done', {'kind': 'signin'})
+            log_turn('signin', 'asked', time.monotonic() - started)
+            return
+
         opts = parse_opts(self.headers.get('X-Voice-Opts', ''), body_obj, detail_length())
         verbosity = opts['verbosity']
         act = lambda kind, d: self._sse(kind, d)  # noqa: E731
@@ -5354,7 +5361,7 @@ class Handler(BaseHTTPRequestHandler):
                     log_turn('search', transcript, time.monotonic() - started, verbosity)
                     return
                 cloud_only = router_mode() == 'claude' and cloud_provider() != 'claude'   # "groq only": no local model first
-                got = 'pass' if work or cloud_only else local_try(transcript, self._say(rec), label='aside', **kw)
+                got = 'pass' if work or cloud_only else 'down' if router_mode() == 'claude' else local_try(transcript, self._say(rec), label='aside', **kw)
                 if got != 'answered' and relaying and cloud_provider() == 'claude':  # relay: it goes to Claude, behind what is running
                     lease = desk_call('live_lease', CONF) if read_target() == DESK else None
                     ok = bool(pane_of(lease)) and desk is not None and desk.type_only(handoff_prompt(transcript), lease, verbosity)
@@ -5513,7 +5520,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not (nv or gv or skip) and len(transcript.split()) <= 25 and intent.HINT.search(transcript) \
                     and not _CLEAR.match(transcript) and not _OPEN.match(transcript) and not _WRAP.match(transcript) \
-                    and not _ASK_CLAUDE.match(transcript) and router_mode() in ('local', 'local-only'):   # not relay: 8 s before work left
+                    and not _ASK_CLAUDE.match(transcript) and router_mode() == 'local-only':   # not relay: 8 s before work left
                 self._sse('chirp', {})                 # loosely worded: the local model picks the action
                 got = intent.classify(transcript, intent.names(CONF['PROJECT_DIR']), CONF['LOCAL_URL'], local_model())
                 said_ = intent.phrase(got) if got else ''
@@ -5553,7 +5560,7 @@ class Handler(BaseHTTPRequestHandler):
                 said = []
                 def say_note(t, _s=say):
                     said.append(t); _s(t)
-                if local_stream(nv['context'] + '\n\n' + nv['ask'], say_note, '', first_byte_timeout=55,
+                if background_on() and local_stream(nv['context'] + '\n\n' + nv['ask'], say_note, '', first_byte_timeout=55,
                                 max_tokens=220, label=f"reading {nv['name']}",
                                 system=notes.SUM_SYS + (' /no_think' if local_model().startswith('qwen3') else '')):
                     add_local_note(transcript, ' '.join(said))
@@ -5621,18 +5628,17 @@ class Handler(BaseHTTPRequestHandler):
             if PENDING_ATTACH and not wrap:          # files from the phone: only Claude can open them
                 force, transcript, why = 'claude', transcript + attach_note(), 'a file'
             route = force or (('claude' if _TASK_WORDS.search(transcript) else 'local') if router_mode() == 'local-only'
-                              else dial_route(transcript) if router_mode() == 'local'
                               else relay_route(transcript) if router_mode() == 'relay' else 'claude')
             # "what did we do last session": the local model reads that session's log (unless
             # Claude was asked by name, in which case Claude gets the log's path instead)
             log_ask = bool(_LOG_ASK.search(transcript))
-            if log_ask and force != 'claude' and router_mode() in ('local', 'local-only', 'relay'):
+            if log_ask and force != 'claude' and router_mode() in ('local-only', 'relay'):
                 route = 'local'
             # a plain question the project's records answer: the server fetches the lines and
             # the local model answers from them (fetch.py). Nothing found = the route stands
             found = ''
-            if not force and not log_ask and router_mode() in ('local', 'local-only', 'relay') \
-                    and get_persona().get('local', 50) > 0 and fetch.is_question(transcript):
+            if not force and not log_ask and router_mode() in ('local-only', 'relay') \
+                    and fetch.is_question(transcript):
                 found = fetch.lines_for(transcript, CONF['PROJECT_DIR'])
                 if found:
                     route = 'local'
@@ -5640,12 +5646,10 @@ class Handler(BaseHTTPRequestHandler):
             # model takes anything it can; work is queued for Claude, and said so.
             busy = read_target() == DESK and desk_busy()
             if busy and force != 'claude' and route == 'claude' and not force:
-                route = 'local' if router_mode() != 'relay' and is_chat(transcript) else 'queue'
+                route = 'queue'
             if route == 'local':
                 self._sse('chirp', {})
                 said = []
-                small = 'local' if force == 'local' or router_mode() in ('local-only', 'claude') else helper_name()
-                signs = {} if small == 'local' else {'prov': small}
                 # the parts of the app you named are lit by the local reply, whatever it says
                 lit = [''.join(f'[[show:{i}]]' for i in hooks.named(transcript, ui_elements()))]
                 def say_local(t, _s=say):
@@ -5654,26 +5658,26 @@ class Handler(BaseHTTPRequestHandler):
                     if not t.strip():
                         return
                     if not said:                  # tag the bubble before the first word, not before a pass
-                        self._sse('who', {'src': 'local' if small == 'local' else 'cloud', 'model': helper_model(small), 'small': True})
+                        self._sse('who', {'src': 'local', 'model': local_model(), 'small': True})
                     said.append(t)
                     if lit[0] and '[[show:' not in t:
                         t = f'{t} {lit[0]}'
                     lit[0] = ''
                     _s(t)
                 if found:
-                    got = helper_try(small, f'Project lines:\n{found}\n\nQuestion: {transcript}', say_local,
+                    got = local_try(f'Project lines:\n{found}\n\nQuestion: {transcript}', say_local,
                                     first_byte_timeout=55, system=FETCH_SYS, label='reading the notes')
                 else:
                     ctx = log_context(transcript) if log_ask else aside_context()
-                    got = helper_try(small, transcript, say_local, context=ctx, first_byte_timeout=55,
+                    got = local_try(transcript, say_local, context=ctx, first_byte_timeout=55,
                                     system=LOG_SYS if log_ask else None,
                                     label='reading the session log' if log_ask else 'answering')
                 if got == 'pass' and (router_mode() == 'local-only' or force == 'local'):
                     say_local('That one needs more than I have here. Say "ask Claude" to send it on.')
                     got = 'answered'
                 if got == 'answered':
-                    add_local_note(transcript, ' '.join(said), **signs)
-                    end_turn(rec, 'local'); self._sse('done', {'kind': 'local', 'model': helper_model(small)})
+                    add_local_note(transcript, ' '.join(said))
+                    end_turn(rec, 'local'); self._sse('done', {'kind': 'local', 'model': local_model()})
                     log_turn('local', transcript, time.monotonic() - started, verbosity)
                     return
                 if router_mode() == 'local-only' and not force:
@@ -5696,7 +5700,7 @@ class Handler(BaseHTTPRequestHandler):
                 end_turn(rec, 'local'); self._sse('done', {'kind': 'local', 'model': cloud_model()})
                 log_turn('local', transcript, time.monotonic() - started, verbosity)
                 return
-            hybrid = not wrap and router_mode() in ('local', 'local-only', 'relay')
+            hybrid = not wrap and router_mode() in ('local-only', 'relay')
             if busy and route == 'queue':
                 if hybrid:
                     self._trail(why, 'queued', time.time())
@@ -5724,7 +5728,7 @@ class Handler(BaseHTTPRequestHandler):
             ack_line, ack_model = ack_box.get('r') or ('', '')
             if ack_line:
                 self._sse('ack', {'text': nodash(ack_line), 'model': ack_model})
-            if (router_mode() in ('local', 'local-only', 'relay') or force == 'claude') and not wrap:
+            if (router_mode() in ('local-only', 'relay') or force == 'claude') and not wrap:
                 transcript = handoff_prompt(transcript, ack_line if ack_model else '')
             if log_ask:
                 transcript += (f"\n\n(Voice session logs for this project, one file per session: "
@@ -6052,33 +6056,30 @@ def brain_now() -> str:
     return engine_name() if engine_label() else cloud_provider()
 
 
+# The local model's work behind the chat (session 35): dreams, daydreams, the night digest, thoughts, note summaries and
+# progress lines. One switch for the whole machine: a file, which the four timers' services look for (ExecCondition).
+BACKGROUND_OFF = STATE_DIR / 'background-off'
+
+
+def background_on() -> bool:
+    return not BACKGROUND_OFF.exists()
+
+
+def background_set(on: bool):
+    BACKGROUND_OFF.unlink(missing_ok=True) if on else BACKGROUND_OFF.touch()
+
+
 def brains_report() -> dict:
     now, slots = brain_now(), slots_report()
     have = [b for b in BRAINS if brain_have(b)]
-    return {'now': now, 'router': router_mode(), 'helper': helper_name() if router_mode() in ('local', 'relay') else '', 'effort': current_effort() or 'default',
+    return {'now': now, 'router': router_mode(), 'background': 'local' if background_on() else '', 'effort': current_effort() or 'default',
             'claude': models_report(), 'slots': {k: v for k, v in slots.items() if k in have},
             'have': [{'id': b, 'name': BRAINS[b]} for b in have],
             'add': [{'id': b, 'name': BRAINS[b], 'how': BRAIN_ADD[b][0], 'line': BRAIN_ADD[b][1]} for b in BRAINS if b not in have]}
 
 
-def helper_set(b: str):
-    """That brain takes quick chat and lookups beside the main one; '' takes the small one out."""
-    if b:
-        scoped_w(HELPER_FILE).write_text(b)
-        if router_mode() != 'relay' or b != 'local':
-            set_router('local')
-        if b == 'local':
-            local_prewarm()                          # its first answer would wait for the disk
-        if get_persona().get('local', 50) <= 0:      # the Local dial at zero would leave it nothing to do
-            set_persona({'local': 50})
-    elif router_mode() in ('local', 'relay'):
-        set_router('claude')
-
-
 def brain_set(b: str):
-    """Hands this project to that brain. The small one beside it (local first, relay) stays, unless it is this one."""
-    if b != 'local' and helper_name() == b:
-        helper_set('local' if brain_have('local') else '')
+    """Hands this project to that brain."""
     if b == 'local':
         set_router('local-only')
         return
@@ -6320,7 +6321,7 @@ def selftest():
     # mode phrases are whole utterances: a sentence that mentions one is not a switch
     assert router_phrase('No AI mode.') == 'dictate' and router_phrase('Konputer, relay mode') == 'relay'
     assert router_phrase('claude only') == 'claude' and router_phrase('local only') == 'local-only'
-    assert router_phrase('Stop dictating.') == 'local' and router_phrase('local first') == 'local'
+    assert router_phrase('Stop dictating.') == 'claude' and router_phrase('local first') == 'local'
     assert router_phrase('we need a dictation feature') == '' and router_phrase('no') == ''
     with tempfile.TemporaryDirectory() as d:
         head = notes.dictate(d, 'milk and eggs')
@@ -6406,7 +6407,7 @@ def selftest():
         assert persona_verb('no humor') and get_persona()['humor'] == 0
         assert persona_verb('max directness') and get_persona()['directness'] == 100
         assert persona_verb('reset personality') and get_persona() == PERSONA_DEFAULTS
-        assert persona_verb('show my settings').endswith('Humor: 30%, Directness: 70%, Warmth: 50%, Initiative: 50%, Persistence: 50%, Detail: 40%, Casual: 40%, Local: 50%, Updates: 50%, Transcript: 100%.')
+        assert persona_verb('show my settings').endswith('Humor: 30%, Directness: 70%, Warmth: 50%, Initiative: 50%, Persistence: 50%, Detail: 40%, Casual: 40%, Updates: 50%, Transcript: 100%.')
         assert persona_verb('casual 80') and get_persona()['casual'] == 80
         assert persona_verb('more initiative') and get_persona()['initiative'] == 70
         assert persona_verb('no persistence') and get_persona()['persistence'] == 0
@@ -6691,6 +6692,7 @@ def selftest():
     keepstore.selftest()
     skills.selftest()
     facts.selftest()
+    signin.selftest()
     addons.selftest()
     if tvcmd:
         tvcmd.selftest()

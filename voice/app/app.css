@@ -4,6 +4,9 @@
    v11: tuned for reading — 16px base, 1.5 leading, fainter scanlines, brighter dim text,
    a narrower glow. The tube is still there; it just gets out of the way of the words.
    v12: the picker — the chat name in the header opens a session/model panel. */
+/* Russian letters for screens whose typewriter font has none (Android's), thin and small like its Latin ones. IBM Plex Mono Light, OFL (session 35) */
+@font-face { font-family: "Konputer RU"; src: url(/fonts/ru-mono.woff2) format("woff2"); font-weight: 400; font-display: swap; size-adjust: 88%;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 :root {
   color-scheme: dark;
   --ph:        #ffb347;                                   /* the phosphor */
@@ -21,7 +24,7 @@
   --warn:      #ffe066;
   --glow:      0 0 3px color-mix(in srgb, var(--ph) 50%, transparent);
   --gap:       10px;
-  --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Courier New", monospace;
+  --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Courier New", "Konputer RU", monospace;
   --fs-0: 12.5px; --fs-2: 16px; --fs-3: 18px;
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
@@ -1553,13 +1556,18 @@ body[data-crt="eink"] header #projBtn { border-color: #000; }
 .brain svg { width: 38px; height: 38px; display: block; } .brain text { font: 700 11px var(--mono, monospace); }
 .brain:not(.lit) svg { opacity: .5; } .brain.lit { border-color: var(--ph); } .brain span { color: var(--fg-dim); } .brain.lit span { color: var(--ph); }
 .brain.hole { border-style: dashed; }
-.brain[aria-expanded="true"] { box-shadow: inset 0 -3px 0 var(--ph); }
-.brain-small { display: grid; gap: 6px; } .brain-small:empty { display: none; }
+.brain-back { display: grid; gap: 6px; } .brain-back:empty { display: none; }
 .brain.half { flex: 0 1 auto; min-height: 44px; padding: 4px 9px 4px 6px; display: flex; align-items: center; gap: 6px; } .brain.half svg { width: 24px; height: 24px; }
+.brain[aria-expanded="true"] { box-shadow: inset 0 -3px 0 var(--ph); }
 .brain-more .seg.wrap { max-width: 100%; justify-self: start; justify-content: flex-start; }
 .brain-more { display: grid; gap: 8px; min-width: 0; } .brain-more:empty { display: none; } .brain-add { display: grid; gap: 5px; min-width: 0; } .brain-add b { color: var(--ph); font-weight: 400; }
 .mod[data-mod="brains"] { --mod-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4'%3E%3Cpath d='M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'/%3E%3C/svg%3E"); }
 .comp:has(> .mods > .mod[data-mod="brains"]) { min-width: 92%; }
+.mod[data-mod="signin"] { --mod-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4'%3E%3Cpath d='M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E"); }
+.comp:has(> .mods > .mod[data-mod="signin"]) { min-width: 92%; }
+.signin-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; } .signin-row:empty { display: none; }
+.signin-row input { flex: 1 1 140px; min-width: 0; min-height: 44px; padding: 0 10px; font: inherit; color: var(--ph); background: var(--bg); border: 1px solid var(--line-2); }
+.signin-row button { min-height: 44px; padding: 0 14px; font: inherit; font-size: var(--fs-0); text-transform: uppercase; letter-spacing: .1em; color: var(--ph); background: none; border: 1px solid var(--line-2); }
 .pick-hint { padding: 8px 12px; color: var(--fg-dim); font-size: var(--fs-0); }
 /* the activity panel in blocks (v501): a band with the name and the count opens each */
 .sec, #agentDone > .set-box > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; padding: 0 12px; box-sizing: border-box; background: color-mix(in srgb, var(--ph) 15%, var(--bg)); border-top: 1px solid var(--line-2); color: var(--fg-soft); font-size: var(--fs-0); text-transform: uppercase; letter-spacing: .1em; }

@@ -1148,8 +1148,8 @@ function ctlKind(el) {
   if (el.matches('button')) return el.getAttribute('role') === 'switch' ? 'switch' : 'button';
   return '';
 }
-const DIAL_IDS = ['pHumor', 'pDirectness', 'pWarmth', 'pInitiative', 'pPersistence', 'pDetail', 'pCasual', 'pLocal', 'pUpdates', 'pClean'];
-const PERSONA_IDS = DIAL_IDS.slice(0, 7);   // the tone dials; local, updates and clean live where they act
+const DIAL_IDS = ['pHumor', 'pDirectness', 'pWarmth', 'pInitiative', 'pPersistence', 'pDetail', 'pCasual', 'pUpdates', 'pClean'];
+const PERSONA_IDS = DIAL_IDS.slice(0, 7);   // the tone dials; updates and clean live where they act
 function ctlRow(id) {
   if (id.startsWith('file:')) { const p = id.slice(5).trim(); return p ? fileChip(p) : null; }
   if (CTL_SKIP.has(id) || id.startsWith('dyn:')) return null;
@@ -2638,7 +2638,7 @@ async function sendTurn(body, contentType, opts) {
   // dropped the feed, #26 — stuck on "step 7"). Do not leave the bar spinning forever.
   if (wrapping) wrapDone('', aborted);
   if (replyEl) { linkify(replyEl); drawAnswer(replyEl); }   // the whole reply is in: links become chips, numbers bars
-  if (replyEl) { modPictures(replyEl); if (modQ.length) { replyEl._modQ = modQ; modsRun(replyEl, Date.now() / 1000); } }   // drawings and marked modules hang under the reply
+  if (replyEl) { modPictures(replyEl); if (modQ.length) replyEl._modQ = modQ; modsRun(replyEl, Date.now() / 1000); }   // drawings and marked modules hang under the reply
   if (replyEl && !side) waitTimer(replyEl, replyEl.textContent);   // "wait ten seconds" counts down
   if (guideIds.length && replyEl) { replyEl._guideChain = guideIds.slice(); replyEl._guideIds = [...new Set([...(replyEl._guideIds || []), ...guideIds])]; }
   if (replyEl && replyEl._guideIds) ctlTray(replyEl);         // …and the controls it named, live, under it (after the ids a bare marker line left)
@@ -3465,7 +3465,7 @@ function renderModelRow(j) {
     : currentRouter === 'local-only' ? 'local only · ' + (currentLocalModel || '')
     : currentRouter === 'dictate' ? 'dictation · saved to the log'
     : currentRouter === 'relay' ? 'relay · ' + (currentLocalModel || '') + ' ⇄ ' + cloudWho(m)
-    : currentRouter === 'local' ? 'local first · ' + (currentLocalModel || '') + ' → ' + cloudWho(m) : cloudWho(m, true)));
+    : cloudWho(m, true)));
   $('answering').dataset.busy = busy ? '1' : '0';
   $('answering').dataset.who = lastAnswerBy.startsWith('local') ? 'local' : 'claude';
 }
@@ -6339,7 +6339,32 @@ const Sounds = (() => {
   new MutationObserver(() => { if (row && micOpen()) stop(); }).observe($('talk'), { attributes: true, attributeFilter: ['class'] });
   return { add, stop, playing: () => !!row, now: () => au ? au.currentTime : 0 };
 })();
+// Signing in to Claude Code (session 35): konputer runs its own login on the computer, this opens the page and hands back the
+// code. The code goes to /api/signin and nowhere else, so it is never a message.
+function signinDraw(m, fit) {
+  const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
+  const say = el('p', 'set-say'), row = el('div', 'signin-row');
+  const ask = body => fetchJSON('/api/signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null).then(j => j || { error: 'Konputer did not answer.' });
+  const show = (text, ...parts) => { say.textContent = text; row.replaceChildren(...parts); fit(); };
+  const btn = (text, go) => { const b = el('button', 'mini', text); b.type = 'button'; b.onclick = e => { e.stopPropagation(); buzz('tick'); go(); }; return b; };
+  const first = (text = 'Claude is signed out on the computer.') => show(text, btn('Sign in', begin));
+  const done = () => show('Signed in. Say it again and Claude answers.');
+  async function begin() {
+    show('Getting the page\u2026'); const j = await ask({ do: 'start' }); if (!j.url) return first(j.error);
+    const box = el('input', ''); box.type = 'text'; box.placeholder = 'paste the code'; box.autocomplete = 'off'; box.autocapitalize = 'off'; box.spellcheck = false; box.setAttribute('aria-label', 'the code from the sign-in page');
+    const send = async () => {
+      const code = box.value.trim(); if (!code) { box.focus(); return; }
+      say.textContent = 'Checking the code\u2026'; fit(); const r = await ask({ code }); box.value = '';
+      if (r.on) done(); else if (r.over) first(r.error); else { say.textContent = r.error; fit(); }
+    };
+    box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); send(); } };
+    show('Open the page, sign in, copy the code it gives and paste it here.', linkEl(j.url), box, btn('Send', send));
+  }
+  m.append(say, row); show('Looking\u2026');
+  ask({ do: 'state' }).then(j => { if (j.on) done(); else first(j.error); });
+}
 const MODULES = {
+  signin(b) { const m = modAttach(b, 'signin'); if (!m.childElementCount) signinDraw(m, () => modFit(b)); },
   brains(b) { const m = modAttach(b, 'brains'); if (!m.childElementCount) brainsDraw(m, tabProject(), () => modFit(b)); },
   sound(b, a) { Sounds.add(b, a); },
   tv(b) {
@@ -6365,7 +6390,10 @@ const MODULES = {
     b._guideIds = [...new Set([...(b._guideIds || []), ...ids])]; ctlTray(b);
   },
 };
+// Claude Code's own words when its login ran out: the sign-in hangs under them (session 35)
+const SIGNED_OUT = /^\W*(?:Failed to authenticate|Not logged in|Login expired|Invalid API key|OAuth token has expired|Please run \/login)\b/i;
 function modsRun(b, at) {
+  if (b && b.classList.contains('comp') && SIGNED_OUT.test(bubbleText(b)) && !(b._modQ || []).some(q => q[0] === 'signin')) (b._modQ = b._modQ || []).push(['signin', '']);
   if (!b || !b._modQ) return;
   for (const [name, args] of b._modQ) { const f = MODULES[name]; if (f) try { f(b, args, at); } catch (e) { clog('module ' + name + ': ' + e); } }
 }

@@ -1,5 +1,5 @@
 // Brains (v497): who answers in a project, drawn as sockets on a board. A chip is one this computer has: lit answers, dim is ready.
-// One empty socket at the end adds another. Tap a chip: it answers from now on. Hold it: its model and effort. Below, half size, the one that takes quick chat (v498). Used by the panel of a
+// One empty socket at the end adds another. Tap a chip: it answers from now on. Hold it: its model and effort. Used by the panel of a
 // held project and by [[mod:brains]] in a reply (the first opening).
 function brainChip(name, lit) {                             // the maker's first letter on the die, never a logo
   const pins = [7, 12, 17].map(x => `M${x} 1v3M${x} 20v3M1 ${x}h3M20 ${x}h3`).join('');
@@ -10,7 +10,7 @@ const MODEL_STOPS = ['default', 'haiku', 'sonnet', 'opus', 'fable'];   // lighte
 const BRAIN_HOLE = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2.6"><rect x="3" y="3" width="18" height="18"/></svg>';
 function brainsDraw(host, project, fit = () => {}) {
   const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
-  const root = el('div', 'brains'), row = el('div', 'brain-row'), say = el('p', 'set-say'), more = el('div', 'brain-more'), small = el('div', 'brain-small'); root.append(row, say, more, small); host.append(root);
+  const root = el('div', 'brains'), row = el('div', 'brain-row'), say = el('p', 'set-say'), more = el('div', 'brain-more'), back = el('div', 'brain-back'); root.append(row, say, more, back); host.append(root);
   const head = Object.assign({ 'Content-Type': 'application/json' }, project ? { 'X-Voice-Project': encodeURIComponent(project) } : {});
   const ask = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', cache: 'no-store', headers: { ...head, 'X-Voice-Token': token }, body: body && JSON.stringify(body) })
     .then(async r => ({ ok: r.ok, j: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, j: {} }));
@@ -48,16 +48,12 @@ function brainsDraw(host, project, fit = () => {}) {
       const on = slots.find(m => m.on); if (on && on.about) more.append(el('p', 'set-say', on.about));
     } else if (open === 'opencode') more.append(el('p', 'set-say', 'It uses the model you picked in OpenCode itself.'));
   }
-  function helper() {                                       // the half-size socket: quick chat and lookups, beside the main one
-    small.textContent = ''; const could = d.have.filter(h => h.id !== d.now); if (!could.length || d.now === 'local' || d.router === 'dictate') return;
-    could.sort((a, b) => (b.id === 'local') - (a.id === 'local'));                      // free and private goes first
-    const line = el('div', 'brain-row'); small.append(el('div', 'cust-t', 'Quick chat'), line);
-    for (const h of could) {
-      const on = h.id === d.helper, b = el('button', 'brain half' + (on ? ' lit' : '')); b.type = 'button'; b.innerHTML = brainChip(h.name, on); b.append(el('span', '', h.name));
-      b.setAttribute('aria-pressed', String(on)); b.onclick = () => { buzz('tick'); took('/api/brains', { helper: on ? '' : h.id }); }; line.append(b);
-    }
-    const name = (could.find(h => h.id === d.helper) || {}).name;
-    small.append(el('p', 'set-say', name ? name + ' takes short chat and lookups, the big chip does the rest.' : 'Tap one to let it take short chat and lookups.'));
+  function background() {                                   // what the local model does behind the chat, for every project (session 35)
+    back.textContent = ''; const h = d.have.find(x => x.id === 'local'); if (!h || d.background == null) return;
+    const on = d.background === 'local', b = el('button', 'brain half' + (on ? ' lit' : '')), line = el('div', 'brain-row'); b.type = 'button'; b.innerHTML = brainChip(h.name, on); b.append(el('span', '', h.name));
+    b.setAttribute('aria-label', h.name + ' in the background, ' + (on ? 'on' : 'off')); b.setAttribute('aria-pressed', String(on)); b.onclick = () => { buzz('tick'); took('/api/brains', { background: on ? '' : 'local' }); };
+    line.append(b); back.append(el('div', 'cust-t', 'Background'), line,
+      el('p', 'set-say', on ? 'Dreams, digests and sums up notes for all projects. Never answers first.' : 'Off: no dreams, no digests, no note summaries.'));
   }
   function paint() {
     row.textContent = '';
@@ -69,7 +65,7 @@ function brainsDraw(host, project, fit = () => {}) {
       b.dataset.hold = '1'; b._holdDone = show; b._tap = () => { if (lit) show(); else { buzz('tick'); took('/api/brains', { id: h.id }); } };
     }
     if (d.add.length) { const b = cell('+', 'Add', BRAIN_HOLE, 'hole'); b.setAttribute('aria-label', 'add a brain'); b.onclick = () => { buzz('tick'); open = open === '+' ? '' : '+'; paint(); }; }
-    details(); helper(); tell();
+    details(); background(); tell();
   }
   load();
 }

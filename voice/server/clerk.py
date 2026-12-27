@@ -16,9 +16,9 @@ import hooks
 
 MODELS = ('opus', 'sonnet', 'haiku', 'fable')
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-ROUTERS = {'local first': 'local first', 'local only': 'local only', 'claude only': 'claude only',
+ROUTERS = {'local only': 'local only', 'claude only': 'claude only',
            'relay': 'relay mode', 'no ai': 'no ai mode'}
-DIALS = ('humor', 'directness', 'detail', 'warmth', 'initiative', 'persistence', 'casual', 'local', 'updates')
+DIALS = ('humor', 'directness', 'detail', 'warmth', 'initiative', 'persistence', 'casual', 'updates')
 
 # id: (phrase template, what it does, for the model). {a} and {b} are the two arguments.
 COMMANDS = {

@@ -240,12 +240,10 @@ const DIAL_SAYS = {
 };
 // The behaviour dials have three stops (the human, session 13): 0, 50, 100, shown as words. A
 // number set by voice is kept; the slider sits at the nearest stop and the line says what it does.
-const STOPS = { local: ['Off', 'Some', 'More'], updates: ['Off', 'Some', 'Often'], clean: ['Verbatim', 'Fillers', 'Clean'] };
+const STOPS = { updates: ['Off', 'Some', 'Often'], clean: ['Verbatim', 'Fillers', 'Clean'] };
 const stopWord = (k, v) => STOPS[k][k === 'clean' ? (v < 34 ? 0 : v < 67 ? 1 : 2) : (v <= 0 ? 0 : v < 75 ? 1 : 2)];
 function dialSays(k, v) {
   v = +v;
-  if (k === 'local') return v <= 0 ? 'Everything goes to Claude.'
-    : `Small talk up to ${Math.max(8, Math.round(v * 0.18))} words is answered here, the rest goes to Claude.`;
   if (k === 'updates') {
     if (v <= 0) return 'No progress lines while it works.';
     const s = Math.round(10 * 2 ** ((100 - v) / 25));

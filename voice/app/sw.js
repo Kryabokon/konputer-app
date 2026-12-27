@@ -1,11 +1,11 @@
 // Minimal service worker: makes the app installable; shell cached, API never.
 // Bump CACHE with every shell change — a stale index.html against a new app.js is the
 // failure mode this guards against (the WebView has its own HTTP cache on top of this).
-const CACHE = 'comms-v511';
-const STATIC = ['/', '/app.css?v=157', '/app.js', '/mdview.js', '/speech.js', '/words.js', '/settings.js', '/reload.js', '/swap.js', '/tour.js', '/noise.js', '/brains.js', /* add-ons */ '/ui-map.json', '/manifest.webmanifest',
+const CACHE = 'comms-v515';
+const STATIC = ['/', '/app.css?v=161', '/app.js', '/mdview.js', '/speech.js', '/words.js', '/settings.js', '/reload.js', '/swap.js', '/tour.js', '/noise.js', '/brains.js', /* add-ons */ '/ui-map.json', '/manifest.webmanifest',
                 '/icon-192.png', '/icon-512.png',
                 '/icons/gear.svg', '/icons/send.svg', '/icons/thinking.svg', '/icons/mic.svg',
-                '/icons/bot.svg', '/icons/clip.svg'];
+                '/fonts/ru-mono.woff2', '/icons/bot.svg', '/icons/clip.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(STATIC)).then(() => self.skipWaiting()));
 });

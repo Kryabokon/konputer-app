@@ -187,6 +187,9 @@ def file_busy(f: Path) -> bool:
             if msg.get('model') == '<synthetic>':
                 continue
             return msg.get('stop_reason') not in ('end_turn', 'stop_sequence', 'max_tokens')
+        if ev.get('type') == 'system' and str(ev.get('content') or '').startswith('<local-command-stdout'):
+            local = True                           # /clear writes its output as a system line, not a user one
+            continue
         if ev.get('type') == 'user':
             if ev.get('isMeta') or ev.get('isCompactSummary'):
                 continue
@@ -430,6 +433,10 @@ if __name__ == '__main__':
         for evs, want in (([done], False), ([done, U('hi')], True), ([A('tool_use')], True), ([done, cmd, out_], False),
                           ([done, cmd], True), ([done, U('hi'), cmd, out_], True), ([A('tool_use'), U([{'type': 'text', 'text': '[Request interrupted by user]'}])], False),
                           ([done, U('x', isMeta=True)], False), ([A('tool_use'), U([{'type': 'tool_result'}])], True)):
+            bf.write_text('\n'.join(json.dumps(e) for e in evs))
+            assert file_busy(bf) is want, evs
+        clear = [U('<command-name>/clear</command-name>'), {'type': 'system', 'subtype': 'local_command', 'content': '<local-command-stdout></local-command-stdout>'}]
+        for evs, want in ((clear, False), (clear + [U('hi')], True)):          # a cleared chat is idle until something is said
             bf.write_text('\n'.join(json.dumps(e) for e in evs))
             assert file_busy(bf) is want, evs
         cu = context_usage(fix)

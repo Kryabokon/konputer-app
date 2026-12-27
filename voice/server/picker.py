@@ -43,8 +43,8 @@ TRAIN = {
              "<m> please|move to <m>|swap to <m> model|run this on <m>",
     'effort': "effort high|effort low|set effort to max|think harder|think really hard|use more effort|"
               "go low effort|medium effort|crank up the thinking|extra high effort|think deeper on this",
-    'router': "relay mode|local first|local only|claude only|dictation mode|no ai mode|switch to relay|"
-              "go local first|send everything to claude only|start dictating|stay local only|turn on relay mode",
+    'router': "relay mode|local only|claude only|dictation mode|no ai mode|switch to relay|"
+              "send everything to claude only|start dictating|stay local only|turn on relay mode",
     'dials': "show me the dials|personality dials|show the sliders|open the personality settings|let me adjust the dials|"
              "I want to see the sliders|bring up the dials|where I tune personality|show personality",
     'dial': "<d> <n>|set <d> to <n>|more <d> make it <n>|turn <d> down to <n>|turn <d> up to <n>|<d> all the way up|"
@@ -232,7 +232,7 @@ def arguments(cmd: str, said: str, projects) -> dict:
             ('high' if re.search(r'\b(?:hard|harder|deeper|more)\b', t) else '')
     elif cmd == 'router':
         a = 'relay' if 'relay' in t else 'no ai' if re.search(r'dictat|no a\.?i', t) else \
-            _first(t, ('local first', 'local only', 'claude only'))
+            _first(t, ('local only', 'claude only'))
     elif cmd == 'dial':
         a, b = _first(t, clerk.DIALS + ('humour',)), _number(t)
     elif cmd == 'project':
