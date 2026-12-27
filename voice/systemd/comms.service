@@ -1,0 +1,15 @@
+#: A template. voice/install.sh fills in the @WORDS@ for the folder konputer is really in; do not copy it by hand.
+[Unit]
+Description=comms — the computer's voice endpoint (loopback; fronted by tailscale serve)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@COMMAND@
+Restart=always
+RestartSec=3
+Environment=PATH=@PATH@
+Environment=HF_HOME=@STATE@/hf
+
+[Install]
+WantedBy=default.target

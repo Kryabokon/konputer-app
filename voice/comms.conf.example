@@ -1,0 +1,50 @@
+# konputer's settings. voice/install.sh copies this to ~/.claude/comms.conf, readable only by you, and fills in the
+# key, the projects and the place of Claude Code. An update never touches your copy.
+# A comment needs a line of its own: text after a value becomes part of the value.
+
+COMMS_PORT=8445
+# The key every device needs. Never share it; voice/install.sh --pair makes a link without it.
+COMMS_TOKEN=
+
+# The project the phone starts in, and its name in the project list.
+PROJECT_DIR="$HOME/konputer"
+DESK_TARGET=konputer
+# The project list: one "name folder" per line. No spaces in either.
+TMUX_CONF="$HOME/.config/tmux-projects.conf"
+
+CLAUDE_BIN="$HOME/.local/bin/claude"
+# Empty = the default model of your account.
+CLAUDE_MODEL=
+
+# What the phone's own conversation may do on this computer.
+#   default            Claude Code's normal rules. Nobody sits at the keyboard to say yes, so whatever would need a yes is refused.
+#   bypassPermissions  WARNING: it runs any command and changes any file you could, without asking. One misheard sentence is
+#                      enough to delete something, and anyone holding your phone can do the same.
+PHONE_PERMISSIONS=default
+
+# Speech to text: base.en is fast, small.en hears better and is slower. For another language take a model
+# without ".en" (base, small) and set its code, for example STT_LANG=de.
+STT_MODEL=base.en
+STT_LANG=en
+# Names and unusual words you often say, with spaces between them, so they are written down right.
+VOCAB_EXTRA=
+# 1 = keep the last 10 recordings, to test how well it hears you.
+KEEP_AUDIO=0
+
+# A small model on this computer (Ollama) answers side questions. 0 = Claude answers them all.
+LOCAL_ASIDES=1
+
+# Seconds the phone listens for an answer. The work itself goes on after that; ask again for the result.
+TURN_TIMEOUT=90
+
+# The script behind the status strip, the same one Claude Code can run in the terminal. Missing = a plainer strip.
+STATUSLINE_CMD="$HOME/.claude/statusline-command.sh"
+# How much each model can hold, for the bar in that strip: model-id=200k,other-model-id=1m
+CONTEXT_WINDOWS=
+
+# The TV add-on: a projector or TV with its own remote, films from a Jellyfin server. 0 = off, nothing of it is loaded.
+ADDON_TV=0
+# Only with it on. The remote's own key; the media server, http://address:port; the projector, address:port for adb.
+TV_KEY=
+TV_MEDIA_URL=
+TV_PROJECTOR=

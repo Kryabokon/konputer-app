@@ -1,0 +1,12 @@
+{"type":"user","sessionId":"sample-0001","message":{"role":"user","content":"What colour is the sample teapot?"}}
+{"type":"assistant","sessionId":"sample-0001","message":{"role":"assistant","model":"claude-fable-5-1","content":[{"type":"text","text":"The sample teapot is blue."}],"usage":{"input_tokens":1200,"cache_read_input_tokens":30000,"cache_creation_input_tokens":4000,"output_tokens":12}}}
+{"type":"custom-title","customTitle":"Teapot enquiry","sessionId":"sample-0001"}
+{"type":"user","sessionId":"sample-0001","message":{"role":"user","content":"And how many cups does it hold?"}}
+{"type":"mode","sessionId":"sample-0001","mode":"default"}
+{"type":"assistant","sessionId":"sample-0001","message":{"role":"assistant","model":"claude-fable-5-1","content":[{"type":"text","text":"It holds four cups."}],"usage":{"input_tokens":900,"cache_read_input_tokens":41000,"cache_creation_input_tokens":2100,"output_tokens":9}}}
+{"type":"ai-title","aiTitle":"Sample teapot capacity","sessionId":"sample-0001"}
+{"type":"assistant","sessionId":"sample-0001","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Request interrupted."}],"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}}
+{"type":"cost-state","sessionId":"sample-0001","totalCostUSD":0.0421,"totalAPIDuration":6100,"totalDuration":54321,"totalLinesAdded":0,"totalLinesRemoved":0,"startTime":1756800000000,"modelUsage":{},"hasUnknownModelCost":false}
+{"type":"attachment","sessionId":"sample-0001","attachment":{"type":"note","text":"synthetic fixture for status.py --selftest"}}
+{"type":"last-prompt","sessionId":"sample-0001","lastPrompt":"And how many cups does it hold?"}
+{"type":"queue-operation","sessionId":"sample-0001","operation":"dequeue"}

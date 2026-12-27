@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#060705">
+<title>konputer.</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css?v=157">
+<!-- add-ons: styles -->
+<script>/* crash log (session 26): any uncaught error or failed background step goes to the server's turn log */
+(function () {
+  var n = 0;
+  function send(kind, what) {
+    try {
+      var t = localStorage.getItem('comms-token'); if (!t || n++ >= 20) return;
+      fetch('/api/clientlog', { method: 'POST', headers: { 'X-Voice-Token': t, 'Content-Type': 'text/plain' },
+        body: kind + ' ' + String(what).slice(0, 280) }).catch(function () {});
+    } catch (e) {}
+  }
+  addEventListener('error', function (e) { if (/ResizeObserver loop/.test(e.message)) return; send('CRASH', e.message + ' @ ' + String(e.filename).split('/').pop() + ':' + e.lineno); });
+  addEventListener('unhandledrejection', function (e) { var r = e.reason; send('REJECT', (r && (r.stack || r.message)) || r); });
+})();
+</script>
+<script>
+// The project belongs to the tab (s29, notes/multi-project-plan.md): each tab keeps its own in
+// sessionStorage, a new tab starts in the device's last one, and every request to /api/ says it,
+// so the server answers from that project. Set here, before any other script makes a request.
+(function () {
+  try {
+    var seg = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));   // /bookshelf opens bookshelf
+    if (/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(seg) && seg.indexOf('.') < 0) sessionStorage.setItem('comms.project', seg);
+    if (!sessionStorage.getItem('comms.project') && localStorage.getItem('comms.lastProject'))
+      sessionStorage.setItem('comms.project', localStorage.getItem('comms.lastProject'));
+    var f = window.fetch;
+    window.fetch = function (u, o) {
+      try {
+        var p = sessionStorage.getItem('comms.project');
+        if (p && typeof u === 'string' && u.indexOf('/api/') === 0) {
+          o = Object.assign({}, o || {});
+          var h = new Headers(o.headers || {});
+          if (!h.has('X-Voice-Project')) h.set('X-Voice-Project', encodeURIComponent(p));
+          o.headers = h;
+        }
+      } catch (e) {}
+      return f.call(this, u, o);
+    };
+  } catch (e) {}
+})();
+</script>
+<script>/* an update is mid-switch: keep the new page black until swap.js plays it on (session 22). The old
+  page painted itself once first, which was the flash. Gives up after 2 s so nothing stays dark. */
+(() => { try {
+  const s = JSON.parse(sessionStorage.getItem('comms.swap') || 'null'), o = JSON.parse(localStorage.getItem('comms.settings') || '{}');
+  if (!s || Date.now() - s.at > 20000 || o.anim === false || o.crt === 'eink' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const h = document.documentElement; h.classList.add('crt-pre'); h.style.background = '#000';
+  setTimeout(() => { h.classList.remove('crt-pre'); h.style.background = ''; }, 2000);
+} catch (e) {} })();
+</script>
+</head>
+<body data-talk="hold" data-crt="amber">
+<div class="crt"></div>
+
+<header id="topBar">
+  <div class="title">
+    <button id="projBtn" aria-label="Choose the project" aria-expanded="false"><h1 id="projName">konputer</h1><span class="caret dot" aria-hidden="true"></span></button>
+    <button id="picker" class="mono" aria-label="Choose the chat" aria-expanded="false" hidden>
+      <span id="chatName"></span><span class="caret dot" aria-hidden="true"></span>
+    </button>
+  </div>
+  <!-- the activity strip (session 31): every sign of work in one place, and only here. Quiet, it is empty room -->
+  <div id="actStrip">
+    <span id="status">…</span>
+    <span id="botDoing"></span>
+    <button id="botBtn" aria-label="Activity" aria-expanded="false"></button>
+    <canvas id="beam" aria-hidden="true"></canvas>
+    <span id="actTime" class="mono" aria-hidden="true"></span>
+  </div>
+  <span id="sysBar" hidden aria-hidden="true"><span id="clock" class="mono"></span><svg id="net" viewBox="0 0 20 16" fill="currentColor"><rect class="b1" x="1" y="11" width="3" height="4" rx=".6"/><rect class="b2" x="6" y="8" width="3" height="7" rx=".6"/><rect class="b3" x="11" y="5" width="3" height="10" rx=".6"/><rect class="b4" x="16" y="1.5" width="3" height="13.5" rx=".6"/><path class="nx" d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg><svg id="batt" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="21" height="10" rx="2"/><path d="M24.5 5.5v3" stroke-linecap="round"/><rect id="battFill" x="3" y="4" width="17" height="6" rx=".8" fill="currentColor" stroke="none"/><path id="battBolt" d="M12.8 3.2 9.6 7.6h3l-.8 3.2 3.4-4.6h-3z" fill="var(--bg)" stroke="none" hidden/></svg></span>
+  <button id="projGear" class="icon" aria-label="This project's settings" title="This project's settings" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><rect x="13" y="4.5" width="6" height="5"/><rect x="5" y="14.5" width="6" height="5"/></svg></button>
+  <button id="gear" class="icon" aria-label="Settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<!-- every menu is a .drop: one panel hanging under what opened it (session 31). This one: the projects -->
+<section id="pickerPanel" class="drop" hidden aria-label="Projects">
+  <form id="projNew" class="proj-new" autocomplete="off">
+    <input id="projNewName" placeholder="find a project, or name a new one" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+    <button id="projGo" class="btn" type="submit">Create</button>
+  </form>
+  <div id="pickSessions"><div class="pick-empty">…</div></div>
+  <div id="projMsg" class="pick-empty" hidden></div>
+  <button id="projMore" aria-label="Find or create a project" title="Find or create a project"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+</section>
+<button id="statusline" class="mono" title="The shell's statusline for this thread"></button>
+<div id="underline" class="mono">
+  <div id="answering" title="Who is answering: the local model or Claude"></div>
+</div>
+<section id="agentPanel" class="drop" hidden aria-label="Activity">
+  <div id="agentList"><div class="pick-empty">…</div></div>
+  <div id="turnFiles" hidden></div>
+  <div id="agentDone"></div>
+</section>
+<div id="ctxWarn" class="mono" hidden role="status"></div>
+
+<div id="tokenbar"><input id="token" type="password" placeholder="voice token" autocomplete="off">
+<button id="savetok">Save</button></div>
+
+<!-- activity: what it is doing right now, and the agents it has out -->
+<section id="activity" data-state="idle" aria-live="polite">
+  <div id="progress"><i></i></div>
+  <div id="doing"></div>
+  <div id="agents"></div>
+</section>
+<!-- the project's widgets (widgets.py): its own framed strip, hidden in a project without any -->
+<div id="widgetPin" hidden></div>
+<!-- this project's own settings, beside its name (session 31): the server keeps them per project -->
+<section id="projSheet" class="drop" hidden aria-label="Project settings">
+  <details class="set-box" data-cat="personality"><summary>Dials</summary>
+    <div class="row"><label><small>How it answers, or say "humor 75", "less detail", "show my settings"</small></label></div>
+    <div id="personaSliders" class="persona">
+      <div class="pgroup" role="group" aria-label="Personality">
+        <div class="prow"><label for="pHumor">Humor</label><input id="pHumor" data-k="humor" type="range" min="0" max="100" step="5" value="30"><span class="pval mono">30%</span></div>
+        <div class="prow"><label for="pDirectness">Directness</label><input id="pDirectness" data-k="directness" type="range" min="0" max="100" step="5" value="70"><span class="pval mono">70%</span></div>
+        <div class="prow"><label for="pWarmth">Warmth</label><input id="pWarmth" data-k="warmth" type="range" min="0" max="100" step="5" value="50"><span class="pval mono">50%</span></div>
+        <div class="prow"><label for="pInitiative">Initiative</label><input id="pInitiative" data-k="initiative" type="range" min="0" max="100" step="5" value="50"><span class="pval mono">50%</span></div>
+        <div class="prow"><label for="pPersistence">Persistence</label><input id="pPersistence" data-k="persistence" type="range" min="0" max="100" step="5" value="50"><span class="pval mono">50%</span></div>
+      </div>
+      <div class="pgroup" role="group" aria-label="Style">
+        <div class="prow"><label for="pDetail">Detail</label><input id="pDetail" data-k="detail" type="range" min="0" max="100" step="5" value="40"><span class="pval mono">40%</span></div>
+        <div class="prow"><label for="pCasual">Casual</label><input id="pCasual" data-k="casual" type="range" min="0" max="100" step="5" value="40"><span class="pval mono">40%</span></div>
+      </div>
+      <div class="pgroup" role="group" aria-label="Function">
+        <div class="prow" title="how often you hear what is happening while it works: 0 = never, 100 = every ~10 s"><label for="pUpdates">Updates</label><input id="pUpdates" data-k="updates" type="range" min="0" max="100" step="50" value="50"><span class="pval mono">Some</span></div>
+        <div class="prow" title="how your speech is written down"><label for="pClean">Transcript</label><input id="pClean" data-k="clean" type="range" min="0" max="100" step="50" value="100"><span class="pval mono">Clean</span></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="set-box" data-cat="model" id="modelBox"><summary>Model and effort<span id="modelNow" class="set-now"></span></summary>
+  <h2>Who answers</h2>
+  <div id="pickRouter" class="seg"></div>
+  <div class="persona">
+      <div class="prow" title="local first: 0 sends everything to Claude; higher lets longer small talk stay local"><label for="pLocal">Local</label><input id="pLocal" data-k="local" type="range" min="0" max="100" step="50" value="50"><span class="pval mono">Some</span></div>
+  </div>
+  <h2>Cloud model</h2>
+  <p class="pick-warn">Changes when you let go. Switching rereads the whole history.</p>
+  <div id="pickProvider" class="seg"></div>
+  <div id="cloudClaude">
+  <div class="persona">
+      <div class="prow"><label for="pickModels">Model</label><input id="pickModels" type="range" min="0" max="4" step="1" value="0"><span class="pval mono"></span></div>
+      <div class="prow"><label for="pickEffort">Effort</label><input id="pickEffort" type="range" min="0" max="5" step="1" value="0"><span class="pval mono"></span></div>
+  </div>
+  <div class="model-exact mono"><span><span id="modelLast"></span><span id="modelSaid" aria-live="polite"></span></span><button id="modelCheck" class="btn" type="button">Check</button></div>
+  <div id="pickSaved" class="sl-grid mono"></div>
+  </div>
+  <div id="cloudOther" hidden>
+  <div id="pickCloud" class="seg"></div>
+  <div id="pickCloudInfo" class="slot-info" hidden></div>
+  </div>
+  <h2>Local model</h2>
+  <p class="pick-note">Free and private, on this machine. Quick chat, notes and lookups only. Real work goes to the cloud.</p>
+  <div id="pickLocal" class="seg"></div>
+  <div id="pickLocalInfo" class="slot-info" hidden></div>
+  </details>
+
+  <details class="set-box" data-cat="chat"><summary>Chat color</summary>
+    <div class="row"><div class="seg" id="chatColor"><button data-c="amber">Amber</button><button data-c="green">Green</button><button data-c="white">White</button><button data-c="black">Black</button></div></div>
+  </details>
+</section>
+<div id="wpTip" class="mono" aria-hidden="true" hidden></div>
+<!-- what a tapped module on the strip opens (app.js openDrop) -->
+<section id="dropPanel" class="drop" hidden aria-label="Details"></section>
+<main id="log"></main>
+<div id="caption"></div>
+<div id="meter"><i></i></div>
+
+<footer id="composer" class="composer">
+  <div id="attachRow" hidden></div>
+  <input id="fileIn" type="file" multiple hidden>
+  <div id="sdPop" class="sd-pop" role="menu" hidden><button id="wrapGo" class="sd-b" role="menuitem" data-hold="1"><span>SAVE</span><small>record, verify, commit</small></button><button id="wrapClear" class="sd-b" role="menuitem" data-hold="1"><span>SCREEN OFF</span><small>end it unsaved</small></button></div>
+  <button id="wrapBtn" class="icon" aria-label="Shut down this session" title="Shut down this session: save, verify, commit, asks first"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.5 6.8a8 8 0 1 0 11 0"/></svg></button>
+  <button id="clip" class="icon" aria-label="Attach photos or files" title="Attach photos or files"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg></button>
+  <textarea id="text" rows="1" placeholder="Type to konputer…" autocomplete="off" autocapitalize="sentences" autocorrect="on" spellcheck="true" enterkeyhint="send"></textarea>
+  <button id="draftMic" class="icon" aria-label="Hold to continue by voice" title="Hold to continue by voice"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg></button>
+  <button id="send" class="icon" aria-label="Send"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></button>
+  <button id="stopBtn" class="icon" aria-label="Stop" title="Stop" disabled></button>
+  <button id="talk">TAP: TALK · HOLD: MEMO</button>
+</footer>
+
+<!-- terminal keyboard: the app's own keys, at the very bottom under the talk button (settings → Display) -->
+<div id="termKbd" class="term-kbd mono" hidden aria-label="Terminal keyboard"></div>
+
+<!-- settings: drops from the top bar; every control writes to localStorage['comms.settings'] -->
+<div id="scrim" hidden></div>
+<section id="sheet" class="sheet drop" hidden aria-label="Settings">
+  <div class="sheet-top"><button id="cmdBtn" class="icon" aria-label="Show the commands" title="Show the commands"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4 6.5h.5M4 12h.5M4 17.5h.5"/></svg></button><button id="muteBtn" class="icon" aria-pressed="false" aria-label="Sound on, tap to mute" title="Sound on, tap to mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></svg></button><button id="sheetOpenAll" class="icon" aria-label="Expand all" title="Expand all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l6 6 6-6M6 13l6 6 6-6"/></svg></button><button id="sheetFoldAll" class="icon" aria-label="Collapse all" title="Collapse all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11l6-6 6 6M6 19l6-6 6 6"/></svg></button><button id="sheetClose" class="icon" aria-label="Close settings" title="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+
+  <details class="set-box" data-cat="voice"><summary>Voice</summary>
+    <div class="row"><label>Voice<small id="voiceNote">the phone's own speech engine</small></label>
+      <select id="voiceSel"><option value="">Default</option></select></div>
+    <div class="row"><label>Volume<small><span id="volVal">100%</span> · under the phone's own volume</small></label>
+      <input id="volume" type="range" min="0" max="1" step="0.05"></div>
+    <div class="row"><label>Output<small>headphones stays silent when none are connected</small></label>
+      <div class="seg" id="outputSel">
+        <button data-o="auto" class="on">Auto</button><button data-o="speaker">Speaker</button><button data-o="phones">Headphones</button>
+      </div></div>
+    <div class="row"><label>Rate<small><span id="rateVal">1.05</span>×</small></label>
+      <input id="rate" type="range" min="0.6" max="1.8" step="0.05"></div>
+    <div class="row"><label>Pitch<small><span id="pitchVal">1.0</span>×</small></label>
+      <input id="pitch" type="range" min="0.6" max="1.6" step="0.05"></div>
+    <div class="row"><label>Preview<small>hear the current voice</small></label>
+      <button id="preview" class="btn">▶ Play</button></div>
+  </details>
+
+  <details class="set-box" data-cat="replies"><summary>Replies</summary>
+    <div class="row"><label>Speak replies<small>off shows text only</small></label>
+      <button id="optSpeak" class="switch" role="switch" aria-checked="true"></button></div>
+    <div class="row"><label>Auto-listen<small>open the mic again after it finishes speaking</small></label>
+      <button id="optAuto" class="switch" role="switch" aria-checked="false"></button></div>
+    <div class="row"><label>Quick lines<small>a short line while a message waits to send</small></label>
+      <button id="optQuick" class="switch" role="switch" aria-checked="false"></button></div>
+    <div class="row"><label>Chirp<small>a tone when it starts working</small></label>
+      <button id="optChirp" class="switch" role="switch" aria-checked="true"></button></div>
+    <div class="persona">
+      <div class="prow" title="how much it says aloud"><label for="verbosity">Length</label><input id="verbosity" type="range" min="0" max="2" step="1" value="1"><span class="pval mono">Brief</span></div>
+    </div>
+  </details>
+
+  <details class="set-box" data-cat="display"><summary>Display</summary>
+    <div class="row"><label>Screen<small>the app's colour, or e-ink, for an e-paper screen</small></label>
+      <div class="seg" id="crtColor">
+        <button data-c="amber" class="on">Amber</button><button data-c="green">Green</button><button data-c="white">White</button><button data-c="eink">E-ink</button>
+      </div></div>
+    <div class="row"><label>Animations<small>motion, and the crackling boot and shut down</small></label>
+      <button id="optAnim" class="switch" role="switch" aria-checked="true"></button></div>
+    <div class="row"><label>Terminal keyboard<small>the app's own keys instead of the phone's keyboard</small></label>
+      <button id="optTermKbd" class="switch" role="switch" aria-checked="false"></button></div>
+    <div class="row"><label>Keyboard size<small>how tall the terminal keys are</small></label>
+      <div class="seg" id="tkSize">
+        <button data-s="s">S</button><button data-s="m" class="on">M</button><button data-s="l">L</button>
+      </div></div>
+  </details>
+
+  <details class="set-box" data-cat="show"><summary>Show</summary>
+    <div id="showParts"></div>
+  </details>
+
+  <details class="set-box" data-cat="talk"><summary>Talk</summary>
+    <div class="row" id="talkHelp"><label>Button<small>tap for a conversation, a pause sends, the mic reopens after each answer, tap again to end. Hold for a one-off memo.</small></label>
+      <div class="seg" id="talkMode"><button data-m="both" class="on">Both</button><button data-m="tap">Tap</button><button data-m="hold">Hold</button></div></div>
+    <div class="row"><label>Interrupt by voice<small>in a tapped conversation, start talking while it reads and it stops to listen</small></label>
+      <button id="optVoiceBarge" class="switch" role="switch" aria-checked="true"></button></div>
+    <div class="row" id="talkKeyRow" hidden><label>Volume key<small>hold it to talk. Hold the other one to press Confirm. A tap still changes the volume.</small></label>
+      <div class="seg" id="talkKey"><button data-k="down" class="on">Down</button><button data-k="up">Up</button></div></div>
+    <div class="persona">
+      <div class="prow" title="how long a sent message can be tapped back"><label for="graceDial">Take back</label><input id="graceDial" type="range" min="0" max="4" step="1" value="3"><span class="pval mono">2s</span></div>
+    </div>
+  </details>
+
+  <details class="set-box" data-cat="connection"><summary>Connection</summary>
+    <div class="row" id="roadRow" hidden><label>Road</label><span id="connRoad" class="kv mono">…</span></div>
+    <div class="row addr"><label>At home, type</label><span id="connHome" class="kv mono">…</span></div>
+    <div class="row addr"><label>Away, type</label><span id="connAway" class="kv mono">…</span></div>
+    <div class="row"><label>Health</label><span id="connHealth" class="kv mono">…</span></div>
+    <div class="row"><label>Speech model</label><span id="connModel" class="kv mono">…</span></div>
+    <div class="row"><label>Chat</label><span id="connName" class="kv mono">…</span></div>
+    <div class="row"><label>Desk</label><span id="connDesk" class="kv mono">…</span></div>
+    <div class="row"><label>Thread</label><span id="connThread" class="kv mono">…</span></div>
+    <div class="row"><label>Token<small>the app carries it; forget to re-pair</small></label>
+      <span><button id="pasteTok" class="btn">Paste</button> <button id="forgetTok" class="btn danger">Forget</button></span></div>
+    <div class="row"><label>App</label><span class="kv mono" id="appVer">v43 · minimal</span></div>
+  </details>
+</section>
+
+<script src="/swap.js"></script>
+<script src="/speech.js"></script>
+<script src="/words.js"></script>
+<script src="/settings.js"></script>
+<script src="/mdview.js"></script>
+<script src="/app.js"></script>
+<script src="/tour.js"></script>
+<!-- add-ons: scripts -->
+<script src="/reload.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+[Unit]
+Description=konputer's own address at home, for browsers (https on port 8446, no Tailscale)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/konputer/voice/server/homedoor.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
