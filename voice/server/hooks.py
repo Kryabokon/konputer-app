@@ -11,19 +11,19 @@ import re
 LOCKED = ('wrapGo', 'wrapClear', 'forgetTok', 'pasteTok', 'projNew', 'dyn:retire-project')
 PANELS = {'settings': 'sheet', 'project settings': 'projSheet', 'picker': 'pickerPanel', 'projects': 'pickerPanel', 'project list': 'pickerPanel',
           'activity': 'agentPanel', 'agents': 'agentPanel'}
-SWITCHES = {'sound': 'muteBtn', 'speak replies': 'optSpeak', 'speech': 'optSpeak', 'auto listen': 'optAuto',
-            'interrupt by voice': 'optVoiceBarge', 'chirp': 'optChirp', 'animations': 'optAnim',
+SWITCHES = {'sound': 'muteBtn', 'speak replies': 'volume', 'speech': 'volume', 'keyboard': 'optTermKbd',
+            'cozy': 'optNoise', 'cozy noise': 'optNoise', 'background noise': 'optNoise', 'noise': 'optNoise', 'animations': 'optAnim',
             'animation': 'optAnim', 'terminal keyboard': 'optTermKbd'}
 SETTERS = {'screen colour': ('crtColor', ('amber', 'green', 'white', 'eink')),
            'chat colour': ('chatColor', ('amber', 'green', 'white', 'black')),
            'volume': ('volume', None)}
 PRESS = {'gear': 'gear', 'settings gear': 'gear', 'project name': 'projBtn', 'activity bar': 'botBtn',
-         'mute': 'muteBtn', 'paperclip': 'clip', 'voice preview': 'preview', 'shut down button': 'wrapBtn',
+         'mute': 'muteBtn', 'paperclip': 'clip', 'shut down button': 'wrapBtn',
          'power button': 'wrapBtn', 'commands button': 'cmdBtn', 'close settings': 'sheetClose', 'shut down': 'wrapGo',
          'screen off': 'wrapClear', 'forget token': 'forgetTok'}
 # single words plain enough to mean the part of the app, not the thing in general
 _PLAIN = {'paperclip': 'clip', 'gear': 'gear', 'animations': 'optAnim', 'volume': 'volume', 'mute': 'muteBtn',
-          'chirp': 'optChirp', 'meters': 'statusline', 'composer': 'composer'}
+          'chirp': 'chirpSel', 'meters': 'statusline', 'composer': 'composer'}
 
 _LEAD = re.compile(r'^(?:(?:computer|konputer|hey|okay|ok|so|now|please|can you|could you|would you)\s+)+')
 _END = re.compile(r'\s+(?:please|now|for me)$')
@@ -32,7 +32,7 @@ _END = re.compile(r'\s+(?:please|now|for me)$')
 def _plain(text: str) -> str:
     t = re.sub(r'[^a-z0-9 ]+', ' ', (text or '').lower().replace('e-ink', 'eink'))
     t = re.sub(r'\bcolor\b', 'colour', ' '.join(t.split()))
-    return _END.sub('', _LEAD.sub('', t))
+    return _END.sub('', _LEAD.sub('', re.sub(r'\bcosy\b', 'cozy', t)))
 
 
 def _name(t: str) -> str:
@@ -51,10 +51,19 @@ def verb(text: str):
     t = _plain(text)
     if not t or len(t.split()) > 9:
         return None
+    m = re.fullmatch(r'(?:(?:set|change|switch) (?:the )?)?chirps? (?:to )?(?:the )?(drive|hard drive|half|half and half|floppy|off|on)', t)
+    if m:                                         # said while driving: three sounds to choose from (v490)
+        value = {'hard drive': 'drive', 'half and half': 'half'}.get(m.group(1), m.group(1))
+        return _hook('set', 'chirpSel', f'Chirp {value}.', value)
+    m = re.fullmatch(r'(cozy noise|cozy|background noise|noise) (on|off)', t)
+    if m:
+        t = f'turn {m.group(2)} {m.group(1)}'
     m = re.fullmatch(r'(?:turn|switch) (on|off) (.+)|(?:turn|switch) (.+) (on|off)|(enable|disable) (.+)', t)
     if m:
         state = m.group(1) or m.group(4) or ('on' if m.group(5) == 'enable' else 'off')
         what = _name(m.group(2) or m.group(3) or m.group(6))
+        if what == 'chirp':
+            return _hook('set', 'chirpSel', f'Chirp {state}.', state)
         ident = SWITCHES.get(what)
         return ident and _hook('switch', ident, f'{what.capitalize()} {state}. [[show:{ident}]]', state)
     m = re.fullmatch(r'(?:set|change) (?:the )?(screen colour|chat colour|volume) to (.+?)(?: percent)?', t) \
@@ -65,7 +74,7 @@ def verb(text: str):
         value = m.group(2).replace(' ', '')
         if (values and value not in values) or (not values and not (value.isdigit() and int(value) <= 100)):
             return None
-        return _hook('set', ident, f'{what.capitalize()} set to {value}. [[show:{ident}]]', value)
+        return _hook('set', ident, f'{what.capitalize()} set to {value}.' + ('' if ident == 'chatColor' else f' [[show:{ident}]]'), value)
     m = re.fullmatch(r'(open|close) (.+)', t)
     if m:
         what = _name(m.group(2))
@@ -116,6 +125,9 @@ def selftest():
                     ('enable terminal keyboard', ('switch', 'optTermKbd', 'on')),
                     ('set screen color to green', ('set', 'crtColor', 'green')),
                     ('make the screen e-ink', ('set', 'crtColor', 'eink')),
+                    ('Chirp floppy.', ('set', 'chirpSel', 'floppy')), ('switch the chirp to half and half', ('set', 'chirpSel', 'half')),
+                    ('turn off the chirp', ('set', 'chirpSel', 'off')), ('chirp drive please', ('set', 'chirpSel', 'drive')),
+                    ('turn off speech', ('switch', 'volume', 'off')), ('Cozy on.', ('switch', 'optNoise', 'on')), ('background noise off', ('switch', 'optNoise', 'off')), ('turn off the cosy noise', ('switch', 'optNoise', 'off')),
                     ('set the volume to 40 percent', ('set', 'volume', '40')),
                     ('open settings', ('open', 'sheet', '')), ('open project settings', ('open', 'projSheet', '')), ('close the activity panel', ('close', 'agentPanel', '')),
                     ('press the gear', ('press', 'gear', '')), ('tap screen off', ('show', 'wrapClear', '')),

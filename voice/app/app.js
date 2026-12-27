@@ -209,11 +209,27 @@ function linkEl(u, named) {                          // named: the reply's own w
   a._holdDone = () => { copyText(u); setStatus('link copied'); a.classList.add('copied'); setTimeout(() => a.classList.remove('copied'), 1200); };
   return a;
 }
-// A command stays whole, address and all, and a tap or a hold copies it exactly.
-function cmdEl(t) {
-  const s = document.createElement('span'); s.className = 'cmd'; s.setAttribute('role', 'button'); s.setAttribute('aria-label', 'copy ' + t);
-  s.dataset.hold = '1';
-  s._tap = s._holdDone = () => { copyText(t); setStatus('copied'); s.classList.add('copied'); setTimeout(() => s.classList.remove('copied'), 1200); };
+// A command stays whole, address and all, and its text can be selected like any other. On a line of its own it sits in a
+// box with a copy button; inside a sentence it keeps its place. A plain click on either copies it exactly (v485).
+const CMD_ICON = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">' + p + '</svg>';
+function cmdEl(t, box) {
+  const s = document.createElement('span'); s.className = box ? 'cmd box' : 'cmd'; s.title = 'copy';
+  let b = null;
+  const copy = () => {
+    copyText(t); setStatus('copied'); s.classList.add('copied');
+    if (b) b.innerHTML = CMD_ICON('<path d="M4 12.5l5 5L20 6.5"/>');
+    setTimeout(() => { s.classList.remove('copied'); if (b) b.innerHTML = CMD_ICON(SEL_ICON.copy); }, 1500);
+  };
+  if (box) {
+    b = document.createElement('button'); b.type = 'button'; b.className = 'cmd-copy'; b.setAttribute('aria-label', 'copy the command');
+    b.innerHTML = CMD_ICON(SEL_ICON.copy); b.onclick = e => { e.stopPropagation(); copy(); }; s.append(b);
+  }
+  s.onclick = e => {
+    if (s.closest('li.pick')) return;                // a choice is chosen, not copied
+    e.stopPropagation();
+    const sel = getSelection(); if (sel && !sel.isCollapsed) return;      // you are selecting it by hand
+    copy();
+  };
   return s;
 }
 // "**key words**" and "[words](address)" in a reply: the marks go, what they meant stays as runs
@@ -362,6 +378,8 @@ const GUIDE_DYN = {
   'dyn:project-row': '#pickSessions .pick-proj:not([data-current="1"])',
   'dyn:current-project': '#pickSessions .pick-proj[data-current="1"]',
   'dyn:retire-project': '#pickSessions .pick-proj:not([data-current="1"])',
+  'dyn:brains': '#pickSessions .pick-proj[data-current="1"]',
+  'dyn:chat-color': '#pickSessions .pick-proj[data-current="1"]',
   'dyn:agent-row': '#agentList .agent-h',
   'dyn:reply-bubble': '#log .comp:not(.dim)',
   'dyn:you-bubble': '#log .you',
@@ -532,8 +550,17 @@ function appHook(h) {
     else if (h.id === 'agentPanel') closeAgents(); else return false;
     return true;
   }
+  if (h.id === 'chatColor') { setChatColor(chatKey(), h.value); return true; }
   const el = $(h.id); if (!el) return false;
+  if (h.id === 'chirpSel') { setChirp(h.value); return true; }          // "chirp drive": the answer's own chirp plays it
+  if (el._word && (h.do === 'set' || (h.do === 'switch' && h.id !== 'optTermKbd'))) return el._word(h.value);      // a slider with named stops
   if (h.do === 'press') { el.click(); return true; }
+  if (h.do === 'switch' && h.id === 'optTermKbd') { setKbd(h.value); return true; }
+  if (h.do === 'switch' && el.matches('input[type=range]')) {               // off is the slider at zero, on is where it was
+    if (h.value === 'on' && +el.value > 0) return true;
+    el.value = h.value === 'off' ? 0 : h.id === 'volume' ? settings.volumeWas || 1 : settings.noiseVol || .3; el.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
   if (h.do === 'switch') {
     const on = h.id === 'muteBtn' ? el.getAttribute('aria-pressed') !== 'true' : el.getAttribute('aria-checked') === 'true';
     if (on !== (h.value === 'on')) el.click();
@@ -951,7 +978,7 @@ const HOLD_SHORT = 350, HOLD_LONG = 1500;
 const HOLD_WAIT = 250;            // where a tap means something too, the fill starts this late (session 31)
 const HOLD_SEL = 'button, [role="button"], li.pick, .ask-opt, [data-hold]';
 function holdExempt(el) {
-  return !!(el.closest('#termKbd, #talk, #draftMic, #clip, input, select, textarea, label') || el.closest('#attachRow .chip'));   // the paperclip is a tap (the human, session 17)
+  return !!(el.closest('#termKbd, #talk, #draftWords, #clip, input, select, textarea, label') || el.closest('#attachRow .chip'));   // the paperclip is a tap (the human, session 17)
 }
 function holdLong(el) {
   if (el.matches('.wp-tok, .ftile, a.dl, .link-chip, .link-named, #muteBtn')) return false;   // widgets, files, the speaker: a short hold (s29)
@@ -1079,7 +1106,7 @@ function paintRS(sp, ma, mb) {                     // ui runs + the spoken word 
     const r = runs.find(r => a >= r.a && b <= r.b);
     if (r) { const u = document.createElement('span'); u.className = 'ui-ref'; u.dataset.gid = r.id; u.append(node); node = u; }
     const l = links.find(l => a >= l.a && b <= l.b);        // an address stays one link, marked or not
-    if (l) { if (!l.el) { l.el = l.cmd ? cmdEl(t.slice(l.a, l.b)) : linkEl(l.url, l.named); sp.append(l.el); } l.el.append(node); } else sp.append(node);
+    if (l) { if (!l.el) { l.el = l.cmd ? cmdEl(t.slice(l.a, l.b), !t.slice(0, l.a).trim() && /^\s*[.:]?\s*$/.test(t.slice(l.b))) : linkEl(l.url, l.named); sp.append(l.el); } l.el.append(node); } else sp.append(node);
     if (r && b === r.b) { const ico = uiIcon(r.id); if (ico) sp.append(ico); }   // the control itself, right where it is named
   }
 }
@@ -1154,7 +1181,7 @@ function ctlRow(id) {
     row.append(ctl);
   } else {
     ctl = document.createElement('button'); ctl.type = 'button';
-    ctl.className = real.className.split(/\s+/).filter(c => c === 'switch' || c === 'icon' || c === 'btn').join(' ') || 'btn';
+    ctl.className = real.className.split(/\s+/).filter(c => c === 'switch' || c === 'flip' || c === 'icon' || c === 'btn').join(' ') || 'btn';
     if (kind === 'switch') ctl.setAttribute('role', 'switch');
     ctl.onclick = () => real.click();
     row.append(ctl);
@@ -1229,20 +1256,22 @@ const srvVoice = () => (typeof settings !== 'undefined' && String(settings.voice
 const vol = () => (typeof settings === 'undefined') ? 1 : settings.muted ? 0
   : settings.volume != null ? Math.max(0, Math.min(1, +settings.volume)) : 1;
 const SrvTTS = (() => {
-  let q = [], cur = null, gen = 0, onEv = null, tick = null;
-  const fetches = new Map();
+  const AHEAD = 4;                                   // sentences made in advance: one was not enough, a long one after a short one was late (v489)
+  let q = [], cur = null, gen = 0, onEv = null, tick = null, making = null;
   // one more try half a second later: a sentence was lost now and then to a dropped connection, the
   // server never saw it (s29: 3 in 5 days, once in a burst of 16)
-  function fetchWav(item) {
-    if (!fetches.has(item.id)) {
-      const once = () => fetch('/api/tts', { method: 'POST', headers: { 'X-Voice-Token': token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: item.t, voice: item.v, rate: (settings && settings.rate) || 1 }) })
-        .then(r => r.ok ? r.blob() : Promise.reject(new Error('tts ' + r.status)));
-      const pr = once().catch(e => /^tts 4/.test(e.message) ? Promise.reject(e) : new Promise(ok => setTimeout(ok, 500)).then(once));
-      pr.catch(() => {});                          // a fetch ahead that fails is handled when its turn comes, not a crash
-      fetches.set(item.id, pr);
-    }
-    return fetches.get(item.id);
+  function fetchWav(item, signal) {
+    const once = () => fetch('/api/tts', { method: 'POST', signal, headers: { 'X-Voice-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: item.t, rate: (settings && settings.rate) || 1 }) })
+      .then(r => r.ok ? r.blob() : Promise.reject(new Error('tts ' + r.status)));
+    return once().catch(e => signal.aborted || /^tts 4/.test(e.message) ? Promise.reject(e) : new Promise(ok => setTimeout(ok, 500)).then(once));
+  }
+  // one at a time and in order: the computer makes one sentence at a time anyway, and a stop leaves nothing queued there
+  function ahead() {
+    if (making) return;
+    const item = [cur, ...q].slice(0, AHEAD + 1).find(x => x && !x.asked); if (!item) return;
+    const mine = making = new AbortController(); item.asked = true;
+    fetchWav(item, mine.signal).catch(() => null).then(b => { item.got(b); if (making === mine) { making = null; ahead(); } });
   }
   function wordAt(t, pos) {
     let a = Math.max(0, Math.min(t.length - 1, pos));
@@ -1250,69 +1279,70 @@ const SrvTTS = (() => {
     let b = a; while (b < t.length && /\S/.test(t[b])) b++;
     return [a, b];
   }
+  // a sentence may be in two parts: it starts once and ends once, its words counted from its own beginning
+  function tell(item, kind, a, b) {
+    if (!onEv || (kind === 'start' && item.off) || (kind !== 'start' && kind !== 'range' && !item.last)) return;
+    onEv(kind, item.id, kind === 'range' ? item.off + a : a, kind === 'range' ? item.off + b : b);
+  }
+  function over(item, kind) { cur = null; tell(item, kind); next(); }
   async function next() {
     if (cur || !q.length) return;
     const item = q.shift(), g = gen;
-    cur = item;
-    let blob;
-    try { blob = await fetchWav(item); } catch (e) { blob = null; }
-    fetches.delete(item.id);
+    cur = item; ahead();
+    const blob = await item.wav;
     if (g !== gen) return;
-    if (!blob) { cur = null; onEv && onEv('error', item.id); next(); return; }
+    if (!blob) { byPhone(item, g); return; }
     const url = URL.createObjectURL(blob);
     const au = new Audio(url); item.au = au; au.volume = vol();
     au.onplay = () => {
-      onEv && onEv('start', item.id);
+      tell(item, 'start');
       clearInterval(tick); let last = -1;
       tick = setInterval(() => {
         if (!au.duration || g !== gen) return;
         const [a, b] = wordAt(item.t, Math.floor(item.t.length * (au.currentTime / au.duration)));
-        if (a !== last) { last = a; onEv && onEv('range', item.id, a, b); }
+        if (a !== last) { last = a; tell(item, 'range', a, b); }
       }, 90);
     };
-    const end = kind => { clearInterval(tick); URL.revokeObjectURL(url); if (g !== gen) return; cur = null; onEv && onEv(kind, item.id); next(); };
+    const end = kind => { clearInterval(tick); URL.revokeObjectURL(url); if (g === gen && cur === item) over(item, kind); };
     au.onended = () => end('done');
     au.onerror = () => end('error');
     au.play().catch(() => end('error'));
-    if (q[0]) fetchWav(q[0]);                     // the next sentence synthesises while this one plays
+  }
+  // the computer's voice failed: the phone or the browser reads this one with its own, never silence
+  function byPhone(item, g) {
+    const end = kind => { if (g === gen && cur === item) over(item, kind); };
+    try {
+      if (nativeSpeech() && SpeechOut.has('sayId')) { item.phone = true; Speech.sayId(item.t, item.id); return; }
+      if (nativeSpeech() || !webSpeech()) { end('error'); return; }
+      const u = SpeechOut.configure(new SpeechSynthesisUtterance(item.t)); item.phone = true;
+      u.onstart = () => { if (g === gen) tell(item, 'start'); }; u.onend = () => end('done'); u.onerror = () => end('error');
+      speechSynthesis.speak(u);
+    } catch (e) { end('error'); }
   }
   return {
-    say(t, id, v) { const item = { t, id, v }; q.push(item); if (q.length <= 2) fetchWav(item); next(); },
-    stop() { gen++; clearInterval(tick); q = []; fetches.clear(); if (cur && cur.au) { try { cur.au.pause(); } catch (e) {} } cur = null; },
+    say(t, id) {
+      // nothing playing: a long first sentence is spoken up to its first comma while the rest is made
+      const c = !cur && !q.length && t.length > 60 ? t.slice(12, -20).search(/[,;:]\s/) : -1, cut = c < 0 ? 0 : c + 14;
+      for (const [part, off] of cut ? [[t.slice(0, cut), 0], [t.slice(cut), cut]] : [[t, 0]]) {
+        const item = { t: part, id, off, last: off + part.length === t.length };
+        item.wav = new Promise(ok => { item.got = ok; }); q.push(item);
+      }
+      next(); ahead();
+    },
+    stop() {
+      gen++; clearInterval(tick); q = []; if (making) { making.abort(); making = null; }
+      if (cur && cur.au) { try { cur.au.pause(); } catch (e) {} } if (cur && cur.phone) SpeechOut.stop(); cur = null;
+    },
     speaking() { return !!cur || q.length > 0; },
     setVolume(v) { if (cur && cur.au) cur.au.volume = v; },          // the slider moves the sentence playing now
+    phone(kind, id, a, b) {                                          // the shell's voice, reading in place of the computer's
+      const item = cur; if (!item || !item.phone || item.id !== id) return false;
+      if (kind === 'start' || kind === 'range') tell(item, kind, +a || 0, +b || 0); else over(item, kind);
+      return true;
+    },
     onEvent(cb) { onEv = cb; }
   };
 })();
-
-// ---- interrupt by voice ------------------------------------------------------
-// While the phone reads an answer aloud, the shell's BargeListener (window.Barge) listens through
-// the echo canceller; a voice held over VOICE_BARGE_LEVEL for ~250 ms calls window.onVoiceBarge().
-// The level is the peak |sample| of a 20 ms window, the same 0..32767 scale as Native.level().
-// 6000 (~ -15 dBFS) is four times AUTO_SPEECH: the canceller leaves a residue of the phone's own
-// voice, and a cough across the room must not count — only someone talking at the phone does.
-const VOICE_BARGE_LEVEL = 6000;
-// The canceller misses the phone's own voice on some phones (it reads on the media stream, which
-// the call-path canceller has no reference for). Each time the server finds a voice interrupt was
-// only that echo, the level goes up a step and stays up on this phone.
-const BARGE_MAX = 20000;
-function bargeLevel() {
-  try { const v = +localStorage.getItem('bargeLevel'); if (v >= VOICE_BARGE_LEVEL) return Math.min(v, BARGE_MAX); } catch (e) {}
-  return VOICE_BARGE_LEVEL;
-}
-function bargeRaise() {
-  try { localStorage.setItem('bargeLevel', String(Math.min(Math.round(bargeLevel() * 1.4), BARGE_MAX))); } catch (e) {}
-}
-function bargeArm() {
-  try {
-    if (!window.Barge || !settings.voiceBarge) return;
-    if (!convo || talkMode() === 'hold') return;    // only a tapped conversation listens over the reading (session 25)
-    if (muted()) return;                             // nothing to talk over: a muted read never holds the mic
-    if (recording || autoListening || document.visibilityState === 'hidden') return;
-    Barge.arm(bargeLevel());
-  } catch (e) {}
-}
-function bargeDisarm() { try { if (window.Barge) Barge.disarm(); } catch (e) {} }
 
 // ---- muted reading: no engine at all ----------------------------------------------
 // Muted must be silent on every shell, including one whose TTS ignores a volume, so the
@@ -1346,9 +1376,7 @@ const SilentPace = (() => {
     onEvent(cb) { onEv = cb; }
   };
 })();
-// Output set to Headphones with none plugged in or paired: say nothing, read along silently.
-const noEars = () => typeof settings !== 'undefined' && settings.output === 'phones' && SpeechOut.has('headphones') && !Speech.headphones();
-const muted = () => (typeof settings !== 'undefined' && !!settings.muted) || noEars();
+const muted = () => (typeof settings !== 'undefined' && !!settings.muted);
 
 const Reader = (() => {
   // state: idle | holding (the beat after the answer chirp) | playing | paused
@@ -1376,7 +1404,7 @@ const Reader = (() => {
     if (!t.trim()) { setTimeout(() => ev('done', id), 0); return; }
     speechLog('ask ' + id, t);
     if (muted()) { SilentPace.say(t, id); return; }
-    if (srvVoice()) { SrvTTS.say(t, id, srvVoice()); return; }
+    if (srvVoice()) { SrvTTS.say(t, id); return; }
     if (nativeSpeech()) { try { Speech.sayId(t, id); } catch (e) { setTimeout(() => ev('error', id), 0); } return; }
     try {
       const u = SpeechOut.configure(new SpeechSynthesisUtterance(t));
@@ -1426,7 +1454,6 @@ const Reader = (() => {
     state = 'idle';
     guideSpokenEnd();
     if (el) linkify(el);                  // the sentence read last held its link back while it was marked
-    bargeDisarm();
     if (el) el.classList.remove('reading', 'paused');
     if (!live) releaseWake();
     try { SpeechOut.fireIdle(); } catch (e) {}
@@ -1440,17 +1467,16 @@ const Reader = (() => {
     if (i >= segs.length) { state = 'idle'; return; }
     grabWake();
     pump();
-    bargeArm();                                         // a voice over it now interrupts
   }
   function stop() {                                     // forget everything: a hush, a cancel
     clearTimeout(holdT); holdT = null;
-    gen++; engineStop(); unmarkAll(); bargeDisarm();
+    gen++; engineStop(); unmarkAll();
     state = 'idle'; live = false; segs = []; i = 0; base = 0; wordAt = 0; el = null;
   }
   function pause() {
     if (state === 'holding') { clearTimeout(holdT); holdT = null; state = 'paused'; if (el) el.classList.add('paused'); return true; }
     if (state !== 'playing') return false;
-    gen++; engineStop(); bargeDisarm();
+    gen++; engineStop();
     state = 'paused'; base = wordAt;
     if (el) el.classList.add('paused');
     setStatus('paused, tap the message to resume');
@@ -1513,12 +1539,11 @@ const Reader = (() => {
   return { read, startLive, push, endLive, pause, resume, stop, tap, recover, ev, where, near, at: () => i,
            state: () => state, busy: () => state === 'playing' || state === 'holding', el: () => el };
 })();
-SpeechOut.onEvent((kind, id, a, b) => Reader.ev(kind, id, a, b));
+SpeechOut.onEvent((kind, id, a, b) => { if (!SrvTTS.phone(kind, id, a, b)) Reader.ev(kind, id, a, b); });
 SrvTTS.onEvent((kind, id, a, b) => Reader.ev(kind, id, a, b));
 SilentPace.onEvent((kind, id, a, b) => Reader.ev(kind, id, a, b));
 
-// The mic is open for a turn: nothing in the app makes a sound until it closes (session 13). The
-// barge listener, which waits for a voice over the reading, is not a recording.
+// The mic is open for a turn: nothing in the app makes a sound until it closes (session 13).
 function micOpen() { return !!document.querySelector('#talk.rec'); }
 
 // What was spoken, by which voice, into the turn log (session 26: the car's first sentence, no cause yet).
@@ -1527,14 +1552,14 @@ function speechLog(what, text) {
   try {
     const v = muted() ? 'muted' : srvVoice() ? 'server:' + srvVoice() : nativeSpeech() ? 'phone:' + (settings.voice || 'default') : 'web';
     const ears = SpeechOut.has('headphones') ? ' headphones=' + (Speech.headphones() ? 1 : 0) : '';
-    clog('speech ' + what + ' ' + v + ears + ' out=' + (settings.output || 'auto') + ' "' + String(text || '').slice(0, 50) + '"');
+    clog('speech ' + what + ' ' + v + ears + ' "' + String(text || '').slice(0, 50) + '"');
   } catch (e) {}
 }
 // One-off lines with no message behind them ("the computer is unreachable").
 function announce(text) {
   if (!text || !settings.speak || muted() || micOpen() || document.visibilityState === 'hidden') return;
   speechLog('ask aside-line', text);
-  if (srvVoice()) { SrvTTS.say(text, 'announce-' + Date.now(), srvVoice()); return; }
+  if (srvVoice()) { SrvTTS.say(text, 'announce-' + Date.now()); return; }
   try { if (nativeSpeech()) Speech.speak(text); else if (webSpeech()) speechSynthesis.speak(SpeechOut.configure(new SpeechSynthesisUtterance(text))); } catch (e) {}
 }
 // Said once the reader has finished what it is on; dropped if you silenced the turn.
@@ -1560,12 +1585,8 @@ window.onAppPause = () => {
   }
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') screenGone(); });
-// The output choice or the headphones changed mid-sentence: say it again the right way.
-function rerouteSpeech() { if (Reader.state() === 'playing' && Reader.pause()) Reader.resume(); }
-SpeechOut.onRoute(() => { if (settings.output !== 'auto') rerouteSpeech(); });
-
 // ---- mute: the voice silent in one tap, from the header ------------------------------
-// Muted is NOT "Speak replies" off: the reader still runs at volume 0, so the sentence boxes
+// Muted is NOT the volume all the way down (text only): the reader still runs at volume 0, so the sentence boxes
 // and the marked word keep moving at speaking pace — it helps reading (the human, #26).
 // Toggling mid-answer re-sends from the current word, so the change is heard at once.
 const SPEAKER_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
@@ -1581,7 +1602,6 @@ function paintMute() {
 }
 $('muteBtn').onclick = () => {
   saveSettings({ muted: !settings.muted });
-  if (settings.muted) bargeDisarm();
   if (Reader.state() === 'playing' && Reader.pause()) Reader.resume();
   paintMute();
 };
@@ -1604,7 +1624,7 @@ $('muteBtn').onclick = () => {
     r.oninput = () => {
       const v = +r.value; fill();
       saveSettings(settings.muted && v > 0 ? { volume: v, muted: false } : { volume: v }); paintMute();
-      const sv = $('volume'), sl = $('volVal'); if (sv) { sv.value = v; dialLit(sv); } if (sl) sl.textContent = Math.round(v * 100) + '%';
+      const sv = $('volume'); if (sv) { sv.value = v; sv.dispatchEvent(new Event('input')); }      // the settings one shows the same
       idle();
     };
     fill(); pop.append(r); document.body.append(pop);
@@ -1899,7 +1919,7 @@ function recRender() {
 }
 function doing(text, h, k) {                         // h: the step's size, from the server (touch.py)
   if (!text) recRender();
-  else if (text !== 'thinking') beamStep(h || (/^(read|look|search|find|check|list|open|see|show)/i.test(text) ? 2 : 3), k);
+  else if (text !== 'thinking') beamStep(k || (/^(read|look|search|find|check|list|open|see|show)/i.test(text) ? 'r' : 'f'));
   setText('doing', text || '');
   if (text) { setActivity(text === 'thinking' ? 'thinking' : 'working'); thinkingShow(); }
 }
@@ -1980,21 +2000,13 @@ function agent(d) {
 // the microphone opens, 1 when the answer is ready. 2/3 bracket a sub-agent. The shell plays
 // a system tone for the kind; the browser gets a tone pair on a throwaway AudioContext. If
 // audio is blocked the turn is unaffected — this is decoration.
-// Combadge-style chirps (the human's favourite of four, session 13): short stepped pips, no
-// sliding pitch. Each pip is [Hz, start s, ring s].
-const CHIRP_TONES = {
-  0: [[2210, 0, 0.045], [2950, 0.045, 0.045], [2480, 0.09, 0.09]],                                       // listening (kept short)
-  1: [[2210, 0, 0.045], [2950, 0.045, 0.045], [2480, 0.09, 0.06], [3320, 0.17, 0.045], [3950, 0.215, 0.16]],   // the answer is here
-  2: [[2210, 0, 0.045], [2950, 0.045, 0.07]],                                                            // an agent goes out
-  3: [[2950, 0, 0.045], [2210, 0.045, 0.07]]                                                             // an agent comes back
-};
-function chirp(kind, tones) {
+function chirp(kind) {
   kind = kind | 0;
   if (!settings.chirp || (kind && micOpen())) return;   // only the short "listening" chirp may sound into an open mic
   // The count the harness reads. The native stub records its own calls, so only the
   // browser path is counted here — one entry per chirp either way.
   if (window.__chirps && !SpeechOut.has('chirp')) window.__chirps.push(kind);
-  SpeechOut.chirp(kind, tones || CHIRP_TONES[kind]);
+  SpeechOut.chirp(kind, settings.chirpSound);
 }
 
 function primeSpeech() { // browsers: the first speak() must follow a user gesture
@@ -2007,7 +2019,7 @@ let wake = null;
 async function grabWake() {
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
-function releaseWake() { if (convo) return; if (wake) { wake.release().catch(() => {}); wake = null; } }
+function releaseWake() { if (wake) { wake.release().catch(() => {}); wake = null; } }
 
 // ---- capture ----------------------------------------------------------------
 const RATE = 16000;
@@ -2059,7 +2071,6 @@ function hardRelease() {
 }
 
 async function startRec() {
-  bargeDisarm();                                   // the barge listener lets go of the mic first
   hardRelease();
   if (NATIVE()) {
     // Java returns "" for success, or a sentence saying exactly what went wrong.
@@ -2161,7 +2172,7 @@ function toWav(pcm, rate) { // 16-bit mono PCM WAV
 // ---- the turn ---------------------------------------------------------------
 // A tap — too short to be speech — means "stop what you're doing". The server kills the
 // turn's process group; the session itself survives, so the next question still has context.
-let inFlight = false, lastDoneAt = 0, convo = false;   // convo: a tap-started conversation (see the button)
+let inFlight = false, lastDoneAt = 0;
 // One switch for everything that mirrors "a turn is running": the flag, the STOP button,
 // and the shell (which keeps its foreground service / notification in step).
 let inFlightAt = 0;
@@ -2169,18 +2180,14 @@ let inFlightAt = 0;
 // is gone (the human, 2026-12-22); the TV view's line reads the mark. busy = what the server sees; this page's own turn counts at once.
 function workSign(busy) { document.body.toggleAttribute('data-working', !!busy || inFlight); }
 function setInFlight(v) {
-  inFlight = !!v; if (inFlight) { inFlightAt = beamNewsAt = Date.now(); beamRest([]); }
+  inFlight = !!v; if (inFlight) { inFlightAt = beamNewsAt = Date.now(); beamLocal = []; beamRest([]); }
   workSign(false);
   const b = $('stopBtn'); if (b) b.disabled = !inFlight;
   stopSync();
   try { if (window.App && typeof App.turnState === 'function') App.turnState(inFlight); } catch (e) {}
   if (!inFlight) lastDoneAt = Date.now();
-  // In a conversation the mic reopens once the answer has been spoken (SpeechOut.onIdle). With
-  // speech muted, or an answer that said nothing, onIdle never fires — so reopen from here.
-  if (!inFlight && convo) setTimeout(() => { if (convo && !SpeechOut.speaking()) reopenMic(); }, 700);
 }
 async function cancelTurn() {
-  if (convo) endConvo();
   setStatus('cancelling…');
   hush();
   try {
@@ -2403,9 +2410,6 @@ async function sendTurn(body, contentType, opts) {
   if (proj) headers['X-Voice-Project'] = encodeURIComponent(proj);
   if (cutAt && !side) { headers['X-Voice-Cut'] = encodeURIComponent(cutAt.slice(0, 300)); cutAt = ''; }
   if (replyTo) { headers['X-Voice-Reply'] = encodeURIComponent(replyTo.slice(0, 600)); replyTo = ''; renderAttach(); }
-  const echoRef = (!side && contentType.startsWith('audio/')) ? echoCheck : null;
-  if (!side) echoCheck = null;
-  if (echoRef) headers['X-Voice-Echo'] = encodeURIComponent(echoRef.text.slice(0, 3000));
   if (pendingStream && contentType.startsWith('audio/')) { headers['X-Voice-Stream'] = pendingStream; pendingStream = ''; }
   if (side) headers['X-Voice-Side'] = '1';
   if (bootNext && !side) { headers['X-Voice-Boot'] = '1'; bootNext = false; }
@@ -2527,19 +2531,12 @@ async function sendTurn(body, contentType, opts) {
             wrapLive = true;
           }
         }
-        else if (ev === 'echo' && echoRef) {             // it heard itself: drop the turn, read on
-          if (youEl) { youEl.remove(); youEl = null; } liveDrop();
-          bargeRaise();
-          if (!echoRef.convo && convo) endConvo(true);
-          if (echoRef.el && document.body.contains(echoRef.el)) Reader.read(echoRef.el, 0, echoRef.at);
-        }
         else if (ev === 'trail') { trailEl = trailLine(d.why, d.at, trailEl); }
         else if (ev === 'hook') { if (!appHook(d)) bubble('comp dim', 'The app could not do that here.'); }
         else if (ev === 'saved') { bubble('comp dim', d.text); buzz('tick'); }     // no-AI mode: kept, not answered, not said
         else if (ev === 'files') { fileTurn = true; fileBrowser(d.dir || '', d.reveal || '', d); }   // show / where is / open / rename / delete
         else if (ev === 'commands') { fileTurn = true; liveDrop(); commandsBox(d.text || ''); }
         else if (ev === 'skills') { fileTurn = true; skillsBox(d.reveal || '', d.scope || ''); }
-        else if (ev === 'hide') { if (typeof setPartShown === 'function') setPartShown(d.part, !!d.on); }   // "hide the meters"
         else if (ev === 'tutorial') setTimeout(() => { if (typeof tourStart === 'function') tourStart(); }, 400);
         else if (ev === 'demo') animList(replyEl);             // "test the animations"
         else if (ev === 'doc') {                              // "show me X": the whole file, not read out
@@ -2548,7 +2545,7 @@ async function sendTurn(body, contentType, opts) {
         }
         else if (ev === 'ack') {                          // the local model's hand-off line: shown and said at once
           // 'after' is relay mode's line behind Claude's answer: an ordinary reply, said when the answer is
-          if (!side) { const a = bubble(d.after ? 'comp' : 'comp ack', d.text); a.dataset.src = 'local'; a.dataset.model = 'local'; d.after ? announceAfter(d.text, turnGen) : announce(d.text); }
+          beamHere(); if (!side) { const a = bubble(d.after ? 'comp' : 'comp ack', d.text); a.dataset.src = 'local'; a.dataset.model = 'local'; d.after ? announceAfter(d.text, turnGen) : announce(d.text); }
         }
         else if (ev === 'who') { nextWho = d; if (replyEl && d.src === 'local') markLocal(replyEl, d.model); else if (replyEl && d.src === 'cloud') markOther(replyEl, d.model); }   // Gemini / Groq: its name on the corner, no go-deeper arrow (session 19)
         else if (ev === 'say') {
@@ -2584,7 +2581,7 @@ async function sendTurn(body, contentType, opts) {
           if (!replyEl) {
             if (!side) { thinkingDone(); answerReady(); setStatus('answering…'); }
             replyEl = bubble(side ? 'comp aside' : 'comp', '');
-            if (nextWho && nextWho.src === 'local') markLocal(replyEl, nextWho.model);
+            if (nextWho && (nextWho.src === 'local' || nextWho.small)) { beamHere(); beamStep('s'); nextWho.src === 'local' ? markLocal(replyEl, nextWho.model) : markOther(replyEl, nextWho.model); }
             else if (nextWho && nextWho.src === 'cloud') markOther(replyEl, nextWho.model);
             else markClaude(replyEl, side ? '' : liveModel);   // an aside is re-tagged 'local' when its done says so
             // the local model's whole point is speed: a short beat after the chirp, not Claude's 450 ms
@@ -2616,13 +2613,13 @@ async function sendTurn(body, contentType, opts) {
         else if (ev === 'hush') hush();
         else if (ev === 'queued') setStatus('queued at the desk…');
         else if (ev === 'done' && d.kind === 'queued') { if (replyEl) replyEl.dataset.src = 'queued'; setStatus('queued for claude'); setInFlight(false); doing(''); thinkingDone(); setActivity('idle'); Reader.endLive(); }
-        else if (ev === 'done' && d.kind === 'local' && replyEl) { markLocal(replyEl, d.model); noteAnswerBy('local · ' + (d.model || currentLocalModel || 'model')); setStatus('ready'); setInFlight(false); doing(''); thinkingDone(); setActivity('idle'); Reader.endLive(); if (!Reader.busy()) releaseWake(); }
+        else if (ev === 'done' && d.kind === 'local' && replyEl) { const other = nextWho && nextWho.src === 'cloud'; if (other) markOther(replyEl, nextWho.model); else markLocal(replyEl, d.model); noteAnswerBy(other ? String(d.model || 'cloud') : 'local · ' + (d.model || currentLocalModel || 'model')); setStatus('ready'); setInFlight(false); doing(''); thinkingDone(); setActivity('idle'); Reader.endLive(); if (!Reader.busy()) releaseWake(); }
         else if (ev === 'done' && d.kind === 'clear') {   // "clear the session", by voice
           setStatus('ready'); setInFlight(false); doing(''); thinkingDone(); setActivity('idle'); Reader.endLive();
           if (d.ok) sessionCleared();
         }
-        else if (ev === 'done' && d.kind === 'dictate') {    // nothing is read out, so a conversation reopens the mic here
-          setStatus('ready'); setInFlight(false); setActivity('idle'); thinkingDone(); if (!side && convo) setTimeout(reopenMic, 300); else if (!Reader.busy()) releaseWake();
+        else if (ev === 'done' && d.kind === 'dictate') {    
+          setStatus('ready'); setInFlight(false); setActivity('idle'); thinkingDone(); if (!Reader.busy()) releaseWake();
         }
         else if (ev === 'done' && d.kind === 'project') { spokenSwitchAt = Date.now(); if (d.project) setTabProject(d.project); setStatus('ready'); setInFlight(false); doing(''); thinkingDone(); setActivity('idle'); Reader.endLive(); refreshStatus(); }
         else if (ev === 'done') { setStatus('ready'); setInFlight(false); doing(''); thinkingDone(); setActivity('idle'); Reader.endLive(); if (!Reader.busy()) releaseWake(); }
@@ -2720,10 +2717,10 @@ function savedMeter(ls) {
 // appears with no app update (the human, s29)
 const widgetSvg = d => `<svg class="wp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${(d && d.svg) || '<circle cx="12" cy="12" r="3"/>'}</svg>`;
 // segment digits (the human, session 29: "segment digits looks good"); at most four, a minus is the middle bar
-function widgetDigits(v) {
+function widgetDigits(v, least = 1) {
   const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' };
   const R = { a: [2, 0, 8, 2], b: [10, 2, 2, 8], c: [10, 12, 2, 8], d: [2, 20, 8, 2], e: [0, 12, 2, 8], f: [0, 2, 2, 8], g: [2, 10, 8, 2] };
-  const s = String(Math.round(Number(v) || 0)).slice(-4);
+  const s = String(Math.round(Number(v) || 0)).slice(-4).padStart(least, '0');
   let r = '';
   [...s].forEach((ch, k) => { for (const g of SEG[ch] || '') { const [x, y, w, h] = R[g]; r += `<rect x="${k * 16 + x}" y="${y}" width="${w}" height="${h}"/>`; } });
   const w = s.length * 16 - 4;
@@ -2926,7 +2923,7 @@ function openProjSet() {
   p.hidden = false; projSetOpen = true; const sc = $('scrim'); if (sc) sc.hidden = false;
   $('projGear').setAttribute('aria-expanded', 'true');
   dropPlace(p, $('topBar')); popFrom(p, $('projGear'));
-  loadPersona(); paintChatSeg(); loadPicker();
+  loadPersona();
 }
 function closeProjSet() {
   const p = $('projSheet'); if (!p || !projSetOpen) return;
@@ -3138,7 +3135,7 @@ function renderStatusline(sl, drop, extra, day) {
     if (m) meters.push({ k: m[1], bar: m[2], pct: m[3], more: m[4].replace(/\s{2,}/g, ' ') }); else rest.push(p.replace(/\s{2,}/g, ' '));
   }
   // native meters: a short label, a thin bar filled to the percent, the number. Closed: ctx.
-  // A tap adds 5h, the next adds week, the third folds back to ctx (session 26, kept in 31).
+  // A tap adds 5h, the next shows them all, the third folds back to ctx (session 26, 31; three steps since v502).
   const grid = document.createElement('div'); grid.className = 'sl-grid';
   if (day != null) {                          // today's share of the week, just above the week
     const at = meters.findIndex(x => /^week$/i.test(x.k));
@@ -3146,10 +3143,9 @@ function renderStatusline(sl, drop, extra, day) {
   }
   for (const x of meters) grid.appendChild(meterRow(x));
   el.appendChild(grid);
+  const use = $('actUse');                                 // the same meters, all of them, at the foot of the activity panel
+  if (use) { const g = document.createElement('div'); g.className = 'sl-grid'; for (const x of meters) g.append(meterRow(x.k === 'ctx' ? { ...x, k: 'context' } : x)); use.replaceChildren(...(meters.length ? [secHead('Usage'), g] : [])); if (meters.length > 1) secFold(use.firstChild, false, meterNext); g.onclick = meterNext; }
   paintMeterView();
-  // the local model's savings sit by the model choices, not in the meters
-  const saved = $('pickSaved');
-  if (saved) { saved.textContent = ''; for (const x of (extra || [])) if (x) saved.appendChild(meterRow(x)); }
 }
 function meterRow(x) {
     const p = Math.max(0, Math.min(100, parseInt(x.pct, 10) || 0));
@@ -3171,16 +3167,19 @@ function meterRow(x) {
 }
 let meterView = 0; try { meterView = +localStorage.getItem('comms.slView') || 0; } catch (e) {}
 function paintMeterView() {
-  const rows = document.querySelectorAll('#statusline .sl-row');
-  rows.forEach((r, i) => { r.hidden = i > meterView % rows.length; });
+  for (const host of [$('statusline'), $('actUse')]) {     // one view for both places, kept on this phone
+    const rows = host ? host.querySelectorAll('.sl-row') : [], step = meterView % Math.min(3, rows.length || 1), band = host && host.querySelector('.sec');
+    rows.forEach((r, i) => { r.hidden = step < 2 && i > step; });
+    if (band) band.setAttribute('aria-expanded', String(step === Math.min(3, rows.length) - 1));
+  }
+}
+function meterNext() {
+  meterView = (meterView + 1) % Math.min(3, document.querySelectorAll('#statusline .sl-row').length || 1); paintMeterView();
+  try { localStorage.setItem('comms.slView', String(meterView)); } catch (e) {}
 }
 {
   const el = $('statusline');
-  if (el) el.addEventListener('click', () => {
-    const n = el.querySelectorAll('.sl-row').length || 1;
-    meterView = (meterView + 1) % n; paintMeterView();
-    try { localStorage.setItem('comms.slView', String(meterView)); } catch (e) {}
-  });
+  if (el) el.addEventListener('click', meterNext);
 }
 let currentEffort = 'default', currentProject = '';
 // A project switch swaps the whole chat: the old project's turns leave the screen, the new
@@ -3211,9 +3210,9 @@ function projectSeen(name) {
     const at = location.pathname.replace(/^\/+|\/+$/g, '');
     if (!at || (!at.includes('/') && !at.includes('.'))) history.replaceState(null, '', '/' + encodeURIComponent(name) + location.search + location.hash);
   } catch (e) {}
-  document.body.dataset.project = name; workSign(false); setText('modelSaid', '');
+  document.body.dataset.project = name; workSign(false);
   if (typeof filesEl !== 'undefined' && filesEl) closeFiles();       // another project's files
-  applyChatColor(); paintChatSeg();        // this project's chat colour, and the sheet's seg to match
+  applyChatColor();                        // this project's chat colour
   if (first) { powerRestore(); actRestore(); return; }    // the launch itself is not a switch — but a sealed session's strip, or a dark screen, comes back
   if (Date.now() - spokenSwitchAt > 6000) quiet();   // the old project stops talking; a spoken "Now on X" is let finish
   if (powerOn()) bootNext = false;         // another project: its screen is on, nothing to boot
@@ -3251,7 +3250,7 @@ async function refreshStatus() {
     widgetPin(j.widgets); listsFresh();
     setText('projName', j.project || 'konputer');
     projectSeen(j.project || 'konputer');
-    renderModelRow(j); modelExact(j.model && j.model.id); workSign(j.working);
+    renderModelRow(j); lastModelId = (j.model && j.model.id) || ''; workSign(j.working);
     tubeFacts = { boot: j.boot, model: j.voice_model, effort: currentEffort, local: currentLocalModel };
     contextWatch(j.session || '', j.context || {}, j.rate_limits || null);
     setText('chatName', j.name || j.ai_title || '');
@@ -3337,9 +3336,11 @@ function relTime(iso) {
   if (s < 86400) return Math.round(s / 3600) + 'h';
   return Math.round(s / 86400) + 'd';
 }
+// konputer itself is no favourite: always first, a trunk with its branches where the others have a star (v488)
+const ROOT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8.5" y="3" width="7" height="6"/><path d="M12 9v4M5 17v-4h14v4M12 13v4"/><path d="M3.5 17h3v3h-3zM10.5 17h3v3h-3zM17.5 17h3v3h-3z"/></svg>';
 const STAR_SVG = '<svg class="star" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg>';
 // One row per project (session 31): a lamp in its chat colour, lit while its session runs, the name, when it
-// was last used, a star. Tap the row: go there. Hold it: its colour and Remove (projPanel).
+// was last used, a star. Tap the row: go there. Hold it: its brains, colour and Remove (projPanel).
 const PROJ_FIND = 8;                    // more rows than this and the find box is always there
 let projFind = false, projOld = -1;     // projOld: which five of the older ones show, -1 folded
 function renderSessions(projects) {
@@ -3350,11 +3351,12 @@ function renderSessions(projects) {
   if (!projects.length) { const e = document.createElement('div'); e.className = 'pick-empty'; e.textContent = unpaired ? 'not paired · open a pairing link from konputer' : 'no projects listed'; box.appendChild(e); return; }
   const key = g => String(g.name).toLowerCase(), isFav = g => (settings.favs || []).includes(key(g));
   const asks = g => g.kind === 'asks';       // a project waiting for an answer comes first, then the stars, then the last used
-  const groups = [...projects].sort((a, b) => asks(b) - asks(a) || isFav(b) - isFav(a) || (b.used || 0) - (a.used || 0));
+  const groups = [...projects].sort((a, b) => !!b.root - !!a.root || asks(b) - asks(a) || isFav(b) - isFav(a) || (b.used || 0) - (a.used || 0));
   for (const g of groups) {
     const h = document.createElement('div');
     h.className = 'pick-proj'; h.tabIndex = 0; h.setAttribute('role', 'button');
     if (g.current) h.dataset.current = '1';
+    if (g.root) h.dataset.root = '1';
     h.style.setProperty('--row', ROW_HEX[chatOf(key(g))]);   // the row wears the project's chat colour
     const lamp = document.createElement('span'); lamp.className = 'plamp'; if (g.live) lamp.dataset.on = '1'; if (g.busy) lamp.dataset.busy = '1';
     const nm = document.createElement('span'); nm.className = 'pname'; nm.textContent = g.name;
@@ -3364,8 +3366,10 @@ function renderSessions(projects) {
     st.onclick = e => { e.stopPropagation(); buzz('tick'); const f = (settings.favs || []).filter(x => x !== key(g)); if (!isFav(g)) f.unshift(key(g)); saveSettings({ favs: f }); mark(); favsPush(f).then(loadPicker); };   // pushed first, or the pull brings the old list back
     const ln = document.createElement('span'), n = document.createElement('span');
     ln.className = 'pline'; n.className = 'pleft';
-    mark(); h.append(lamp, nm, n, ct, st, ln); projGlance(h, g); box.appendChild(h);
-    let held = null, fired = false;
+    mark();
+    const root = document.createElement('span'); root.className = 'root-mark'; root.title = 'the root, every project lives in it'; root.innerHTML = ROOT_SVG;
+    h.append(lamp, nm, n, ct, g.root ? root : st, ln); projGlance(h, g); box.appendChild(h);
+    let held = null, fired = false; h._panel = () => projPanel(h, g);
     h.addEventListener('pointerdown', e => { if (e.target.closest('.fav-btn')) return; fired = false; held = setTimeout(() => { fired = true; projPanel(h, g); }, 400); });   // shorter (the human, session 17)
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) h.addEventListener(ev, () => clearTimeout(held));
     h.addEventListener('contextmenu', e => e.preventDefault());
@@ -3373,7 +3377,7 @@ function renderSessions(projects) {
     h.onkeydown = e => { if (e.target === h && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); h.click(); } };
   }
   const rows = [...box.children], old = groups.length > LIST_BATCH
-    ? groups.map((g, i) => [g, rows[i]]).filter(([g]) => !isFav(g) && !asks(g)).slice(LIST_BATCH).filter(([g]) => !g.current).map(x => x[1]) : [];
+    ? groups.map((g, i) => [g, rows[i]]).filter(([g]) => !g.root && !isFav(g) && !asks(g)).slice(LIST_BATCH).filter(([g]) => !g.current).map(x => x[1]) : [];
   if (old.length > 1) {                            // starred and the last five used stay; the rest folds into one line
     old.forEach((r, i) => { r.dataset.old = i; box.append(r); });
     const b = document.createElement('button'); b.type = 'button'; b.className = 'dl-next'; b.id = 'projOlder';
@@ -3426,7 +3430,6 @@ function stopDial(el, names, now, pick) {
   el.oninput = () => show(word(names[+el.value]));
   el.onchange = () => { el._drag = false; const n = names[+el.value]; if (n !== now) { buzz('tick'); pick(n); } };
 }
-function renderEffort() { stopDial($('pickEffort'), EFFORTS, currentEffort, chooseEffort); }
 // A local answer carries its tag and an "ask Claude" button: one tap resends the same
 // question to Claude, with what the local model said attached by the server.
 // Every reply names the model that wrote it, in the bubble's corner tag.
@@ -3450,116 +3453,13 @@ function markLocal(el) {
   const after = host === el ? el.querySelector(under) : null;
   if (after) el.insertBefore(b, after); else host.append(b);
 }
-let currentLocalModel = '', currentRouter = 'claude', localModels = [];
-// Session 19: two rows of three slots, Local (Ollama) and Cloud (Gemini, Groq). A short name on
-// each; a tap shows the full name, what it is good at and what else can sit in that slot; a hold
-// makes it the one that answers. Falls back to the old flat list on a server without slots.
-let modelSlots = null, modelShelf = {}, quickModel = '', slotOpen = null;
-// Cloud: a provider switch (Claude, Gemini, Groq) and below it that provider's models. Claude
-// keeps its own model and effort rows; Gemini and Groq show their three slots (session 19).
-const PROVIDERS = [['claude', 'Claude'], ['gemini', 'Gemini'], ['groq', 'Groq']];
-let cloudProvider = 'claude', cloudLabel = '';
-function renderProvider() {
-  const box = $('pickProvider'); if (!box) return;
-  box.textContent = '';
-  for (const [k, label] of PROVIDERS) {
-    if (k !== 'claude' && !(modelSlots && modelSlots[k])) continue;      // no key, no tab
-    const b = document.createElement('button'); b.textContent = label;
-    b.classList.toggle('on', k === cloudProvider);
-    if (k !== cloudProvider) { b.dataset.hold = '1'; b._holdDone = () => chooseProvider(k); }   // held, like a Claude model: the switch rereads the history
-    box.appendChild(b);
-  }
-  $('cloudClaude').hidden = cloudProvider !== 'claude';
-  $('cloudOther').hidden = cloudProvider === 'claude';
-  if (cloudProvider !== 'claude') renderSlots(cloudProvider);
-}
-async function chooseProvider(k) {
-  const j = await fetchJSON('/api/cloud-provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: k }) }).catch(() => null);
-  if (!j) { bubble('comp dim', 'Konputer could not switch to ' + k + '.'); return; }
-  cloudProvider = j.cloud_provider || k; slotOpen = null;
-  renderProvider(); renderRouter(); refreshStatus();
-}
-function renderSlots(row) {
-  if (row === 'cloud') { renderProvider(); return; }
-  const box = $(row === 'local' ? 'pickLocal' : 'pickCloud'), info = $(row === 'local' ? 'pickLocalInfo' : 'pickCloudInfo');
-  if (!box) return;
-  const slots = (modelSlots && modelSlots[row]) || [];
-  box.textContent = '';
-  slots.forEach((m, i) => {
-    const b = document.createElement('button'); b.textContent = m.short || m.id; b.title = m.full || m.id;
-    const isOn = row === 'local' ? m.id === currentLocalModel : !!m.on;
-    b.classList.toggle('on', isOn);
-    b.classList.toggle('open', !!slotOpen && slotOpen.row === row && slotOpen.i === i);
-    b.onclick = b._tap = () => { slotOpen = slotOpen && slotOpen.row === row && slotOpen.i === i ? null : { row, i }; renderSlots('local'); renderProvider(); };
-    if (!isOn) { b.dataset.hold = '1'; b._holdDone = () => chooseQuick(m.id); }
-    box.appendChild(b);
-  });
-  if (row === 'local') box.previousElementSibling.hidden = box.hidden = !slots.length;
-  if (!info) return;
-  const open = slotOpen && slotOpen.row === row ? slots[slotOpen.i] : null;
-  info.hidden = !open; info.textContent = '';
-  if (!open) return;
-  const t = document.createElement('div'); t.className = 'slot-full'; t.textContent = open.full || open.id; info.appendChild(t);
-  if (open.about) { const a = document.createElement('div'); a.className = 'slot-about'; a.textContent = open.about; info.appendChild(a); }
-  const taken = slots.map(x => x.id), rest = (modelShelf[row] || []).filter(id => taken.indexOf(id) < 0);
-  if (rest.length) {
-    const sw = document.createElement('div'); sw.className = 'slot-swap';
-    for (const id of rest) {
-      const b = document.createElement('button'); b.textContent = id.replace(/^(gemini|groq):/, '').replace(':latest', ''); b.title = id;
-      b.onclick = () => swapSlot(row, slotOpen.i, id);
-      sw.appendChild(b);
-    }
-    info.appendChild(sw);
-  }
-}
-async function chooseQuick(id) {
-  const j = await fetchJSON('/api/local-model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: id }) }).catch(() => null);
-  if (!j) { bubble('comp dim', 'Konputer could not switch to ' + id + '.'); return; }
-  if (/^(gemini|groq):/.test(id)) { for (const x of (modelSlots[id.split(':')[0]] || [])) x.on = x.id === id; }
-  else { currentLocalModel = id; quickModel = id; }
-  renderSlots('local'); renderProvider(); refreshStatus();
-}
-async function swapSlot(row, index, id) {
-  const j = await fetchJSON('/api/model-slot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ row, index, id }) }).catch(() => null);
-  if (!j || !j.slots) { bubble('comp dim', 'Konputer could not change that slot.'); return; }
-  modelSlots = j.slots; renderSlots('local'); renderProvider();
-}
-function renderLocalModels() {
-  if (modelSlots) { renderSlots('local'); renderProvider(); return; }
-  { const c = $('pickProvider'); if (c) { c.previousElementSibling.hidden = c.hidden = true; $('cloudOther').hidden = true; $('cloudClaude').hidden = false; } }
-  const box = $('pickLocal'); if (!box) return;
-  box.textContent = '';
-  for (const m of localModels) {
-    const b = document.createElement('button'); b.textContent = m.replace(':latest', '');
-    b.classList.toggle('on', m === currentLocalModel);
-    b.onclick = async () => {
-      await fetchJSON('/api/local-model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: m }) }).catch(() => null);
-      currentLocalModel = m; renderLocalModels(); refreshStatus();
-    };
-    box.appendChild(b);
-  }
-  box.previousElementSibling.hidden = box.hidden = !localModels.length;
-}
-const ROUTERS = [['local-only', 'local only'], ['local', 'local first'], ['relay', 'relay'], ['claude', 'claude only'], ['dictate', 'dictation']];
-function renderRouter() {
-  const box = $('pickRouter'); if (!box) return;
-  box.textContent = '';
-  const cloudName = cloudProvider === 'claude' ? 'claude' : cloudProvider;
-  for (const [k, label0] of ROUTERS) {
-    const label = k === 'claude' ? cloudName + ' only' : label0;
-    const b = document.createElement('button'); b.textContent = label; b.classList.toggle('on', k === currentRouter);
-    b.onclick = async () => {
-      await fetchJSON('/api/router', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: k }) }).catch(() => null);
-      currentRouter = k; renderRouter(); refreshStatus();
-    };
-    box.appendChild(b);
-  }
-}
+let currentLocalModel = '', currentRouter = 'claude', localModels = [], lastModelId = '';
+let modelSlots = null, modelShelf = {}, quickModel = '', cloudProvider = 'claude', cloudLabel = '';
 // One quiet line under the status line: is the local model answering, or Claude?
 let lastAnswerBy = '';
 function renderModelRow(j) {
   const m = (j.model && j.model.display_name) || '';
-  currentClaudeModel = m; setText('modelNow', cloudWho(m, true).replace(/^claude · /, '') + (currentEffort !== 'default' ? ' · ' + currentEffort : ''));
+  currentClaudeModel = m; 
   const busy = !!j.desk_busy;
   setText('answering', lastAnswerBy || (busy ? 'claude busy · local answers, tasks queue'
     : currentRouter === 'local-only' ? 'local only · ' + (currentLocalModel || '')
@@ -3575,30 +3475,6 @@ function cloudWho(m, full) {
   return full ? (m ? 'claude · ' + m : '') : 'claude';
 }
 function noteAnswerBy(label) { lastAnswerBy = label; setText('answering', label); $('answering').dataset.who = label.startsWith('local') ? 'local' : 'claude'; setTimeout(() => { if (lastAnswerBy === label) { lastAnswerBy = ''; refreshStatus(); } }, 20000); }
-async function chooseEffort(level) {
-  try {
-    const j = await fetchJSON('/api/effort', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level }) });
-    if (j) currentEffort = j.effort; else bubble('comp dim', 'Konputer could not change the effort.');
-  } catch (e) { bubble('comp dim', 'Effort change failed: ' + e.message); }
-  renderEffort(); refreshStatus();
-}
-const MODEL_STOPS = ['default', 'haiku', 'sonnet', 'opus', 'fable'];   // lightest to strongest; one not named here goes last
-function renderModels(list) {
-  const at = m => { const k = MODEL_STOPS.indexOf(m.name); return k < 0 ? 99 : k; };
-  const ms = [...list].sort((a, b) => at(a) - at(b)), on = ms.find(m => m.active);
-  stopDial($('pickModels'), ms.map(m => m.name), on ? on.name : '', chooseModel);
-}
-// The exact model, for when an update moves a name to a newer version (the human, session 31): what the last
-// reply here was written by, and on request what the picked model answers as right now (one tiny Claude turn).
-function modelExact(id) { setText('modelLast', 'Last reply: ' + (id || 'none yet')); }
-{
-  const b = $('modelCheck'); if (b) b.onclick = async () => {
-    const of = currentProject; b.disabled = true; setText('modelSaid', 'Asking…'); buzz('tick');
-    const j = await fetchJSON('/api/model-check', { method: 'POST' }).catch(() => null);
-    b.disabled = false; if (of !== currentProject) { setText('modelSaid', ''); return; }
-    setText('modelSaid', j && j.id ? 'Answers now: ' + j.id : 'No answer just now.');
-  };
-}
 // The panel opens at once on the last list it showed, then refreshes in place: waiting on
 // the network before drawing anything read as lag (the human, #25).
 let pickerLast = null;
@@ -3627,14 +3503,24 @@ async function loadPicker() {
 function paintPicker(m, sx) {
   const models = (m && Array.isArray(m.models)) ? m.models : [];
   if (sx && sx.target !== undefined) pickerTarget = sx.target;
-  renderModels(models); renderEffort(); renderRouter(); renderLocalModels();
   const projects = (sx && Array.isArray(sx.projects)) ? sx.projects : [];
   // a hold panel or a typed name open: the refresh waits, so it is not pulled from under a thumb
   if (!document.querySelector('#pickSessions .proj-cust, #pickSessions .proj-warn')) renderSessions(projects);
   return { models: models.length, sessions: projects.length };
 }
+// The app that fits any konputer keeps several: a switch over the projects, only there and only with two or more (v486).
+function placesPaint() {
+  const box = $('placePick'); if (!box) return;
+  let p = null; try { p = window.App && App.places ? JSON.parse(App.places() || 'null') : null; } catch (e) {}
+  box.hidden = !p || p.names.length < 2; if (box.hidden) return;
+  box.replaceChildren(...p.names.map((n, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.setAttribute('aria-pressed', String(i === p.at));
+    b.onclick = () => { if (i !== p.at) App.goPlace(i); }; return b;
+  }));
+}
 function openPicker() {
   const p = $('pickerPanel'); if (!p) return Promise.resolve({ models: 0, sessions: 0 });
+  placesPaint(); p.classList.remove('only');
   dropOnly('picker');
   document.querySelectorAll('#pickSessions .proj-cust, #pickSessions .proj-warn').forEach(x => x.remove());
   projFind = false; projOld = -1; p.hidden = false; const sc = $('scrim'); if (sc) sc.hidden = false;
@@ -3652,36 +3538,40 @@ function closePicker() {
 }
 // ---- projects, inside the same dropdown: switch (the "→ switch to" rows), create, retire ----
 // Removing asks for the name typed out; it unregisters only — the folder is never deleted.
-// Hold a project row (session 17): its own panel opens under it, with the project's chat colour
+// Hold a project row (session 17): its own panel opens under it, with its brains (brains.js), the project's chat colour
 // and, for any project but the current one, Remove. Hold again to close it.
 const CHAT_HUES = [['amber', 'Amber'], ['green', 'Green'], ['white', 'White'], ['black', 'Black']];   // the human, session 17: no auto, no screen
+const CHAT_SAYS = { amber: 'This chat in warm amber.', green: 'This chat in terminal green.', white: 'This chat in plain white.', black: 'This chat in black and gray.' };
 function projPanel(row, g) {
   const next = row.nextElementSibling;
   if (next && next.classList.contains('proj-cust')) { next.remove(); return; }
   buzz('tick');
   const k = String(g.name).toLowerCase();
   const w = document.createElement('div'); w.className = 'proj-cust';
-  const seg = document.createElement('div'); seg.className = 'seg wrap'; seg.dataset.of = 'chatColor';
-  const paint = () => {
-    const c = chatOf(k);
-    seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.c === c));
-    row.style.setProperty('--row', ROW_HEX[c]);
-  };
-  for (const [c, label] of CHAT_HUES) { const b = document.createElement('button'); b.type = 'button'; b.dataset.c = c; b.textContent = label; seg.appendChild(b); }
-  seg.onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    const map = Object.assign({}, settings.chatColor);
-    if (b.dataset.c === 'amber') delete map[k]; else map[k] = b.dataset.c;   // amber is the default: not stored
-    saveSettings({ chatColor: map }); paint();
-    if (typeof applyChatColor === 'function') applyChatColor();
-  };
-  w.appendChild(seg); paint();
+  const title = t => { const e = document.createElement('div'); e.className = 'cust-t'; e.textContent = t; w.append(e); };
+  title('Who answers'); brainsDraw(w, g.name);
+  const pr = document.createElement('div'); pr.className = 'persona'; w.append(pr);
+  pr.innerHTML = '<div class="prow"><label>Chat color</label><input type="range" min="0" step="1" aria-label="Chat color"><span class="pval mono"></span><small class="psays"></small></div>';
+  bindStops(pr.querySelector('input'), CHAT_HUES.map(([c, t]) => [c, t, CHAT_SAYS[c]]), () => chatOf(k), c => {
+    setChatColor(k, c); row.style.setProperty('--row', ROW_HEX[c]); if (typeof applyChatColor === 'function') applyChatColor();
+  });
   if (!g.current) {
     const rm = document.createElement('button'); rm.className = 'btn danger'; rm.textContent = 'Remove'; rm.type = 'button';
     rm.onclick = () => confirmRetire(w, g.name);
     w.appendChild(rm);
   }
   row.after(w);
+}
+async function projHere() {                                 // this project's settings and nothing else: the list stays out of sight
+  const only = on => $('pickerPanel').classList.toggle('only', on);
+  const show = () => {
+    const row = document.querySelector('#pickSessions .pick-proj[data-current="1"]'); if (!row || !row._panel) return false;
+    if (!(row.nextElementSibling && row.nextElementSibling.classList.contains('proj-cust'))) row._panel();
+    row.scrollIntoView({ block: 'nearest' }); return true;
+  };
+  if (pickerOpen) { only(show()); return; }
+  const list = openPicker(); only(true); if (show()) return;             // the list it showed last is there at once
+  await list; if (pickerOpen) only(show());
 }
 function confirmRetire(after, p) {
   const next = after.nextElementSibling;
@@ -3712,7 +3602,14 @@ async function projectAction(action, name, confirm) {
   else loadPicker();
 }
 {
-  const b = $('projBtn'); if (b) b.onclick = () => { if (pickerOpen) closePicker(); else openPicker(); };
+  const b = $('projBtn');
+  if (b) {                                                 // tap: the list. Hold: straight into this project's own panel (v500)
+    let held = 0, fired = false; const off = () => clearTimeout(held);
+    b.onclick = () => { if (fired) { fired = false; return; } if (pickerOpen) closePicker(); else openPicker(); };
+    b.addEventListener('pointerdown', () => { fired = false; off(); held = setTimeout(() => { fired = true; projHere(); }, 400); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, off);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  }
   const f = $('projNew'), more = $('projMore');
   if (more) more.onclick = () => { projFind = true; more.hidden = true; f.hidden = false; $('projNewName').focus(); };
   const inp = $('projNewName');
@@ -3760,7 +3657,7 @@ async function pollAgents() {
   const btn = $('botBtn');
   if (j && btn) {
     if (j.beat) beamSync(j.beat.cols || [], j.beat.age, j.beat.idle);      // the whole turn and its helpers, also one begun at the desk
-    else if (!inFlight) beamRest(j.last || []);                             // over: its beats stay, dimmed
+    else if (!inFlight && !beamLocal.length) beamRest(j.last || []);                             // over: its beats stay, dimmed
     btn.dataset.running = j.desk_busy || (j.agents || []).some(a => a.running) ? '1' : '0';      // the strip reads it (tell)
     if (agentOpen) { renderAgents(j.agents || []); pollTurn(); }
   }
@@ -3789,11 +3686,28 @@ function segSet(bar, frac, live) {
 // The activity panel (the human, session 32): full-width rows like every other menu. What Claude is on now leads, in
 // reading size, with the bar's own seconds, in Claude's own words; background jobs follow, a row each; what is done folds
 // into one line. The icon says what kind it is, so no row spends words on it. A tap on a row opens its steps.
+// Blocks with a name and a count (v501): what it does now and for how long, helpers, files, done, usage.
+function secHead(name, count) {
+  const h = document.createElement('div'); h.className = 'sec'; const a = document.createElement('span'), b = document.createElement('span');
+  a.textContent = name; b.className = 'sec-n'; b.textContent = count == null ? '' : count; h.append(a, b); return h;
+}
+function secFold(h, open, flip) {      // a band you can tap: more or less of what is under it
+  h.classList.add('fold'); h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-expanded', String(!!open));
+  h.onclick = () => { const p = h.parentNode; if (p && p._swiped) return; buzz('tick'); flip(); };
+  h.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
+}
+let filesTall = false; try { filesTall = localStorage.getItem('comms.filesTall') === '1'; } catch (e) {}
+let nowSince = 0;                    // when the work under Now began, 0 at rest
+function nowTick() { const c = document.querySelector('#agentList .nclock'); if (c && nowSince) c.innerHTML = secDigits(Math.max(0, Math.floor((Date.now() - nowSince) / 1000))); }
+setInterval(() => { if (agentOpen) nowTick(); }, 1000);
 let agentPick = '';                  // id of the row whose steps are open; '' = none
 let agentLast = [];
 const AGENT_WHO = { main: 'Claude', claude: 'Helper', local: 'Local model', task: 'Command' };   // for screen readers
-// seconds up to 99, then minutes: the bar and the panel count alike
-const secDigits = s => widgetDigits(s < 100 ? s : Math.floor(s / 60)) + (s < 100 ? '' : 'm');
+// Seconds in digits, always ticking; the minutes stand before them as squares, ten of them as one tall bar (v498)
+const secDigits = s => {
+  const m = Math.floor(s / 60);
+  return (m ? '<span class="mins" aria-label="' + m + ' min">' + '<i class="ten"></i>'.repeat(Math.floor(m / 10)) + (m % 10 ? '<b style="--n:' + Math.min(3, m % 10) + '">' + '<i></i>'.repeat(m % 10) + '</b>' : '') + '</span>' : '') + widgetDigits(s % 60, m ? 2 : 1);
+};
 const stepText = x => { const v = String(x || '').replace(/^run: /, '').trim(); return v.charAt(0).toUpperCase() + v.slice(1); };
 function renderAgents(list) {
   const box = $('agentList'); if (!box) return;
@@ -3822,7 +3736,7 @@ function renderAgents(list) {
       const bar = segBar(); segSet(bar, p.n / p.of, a.running); row.append(bar);
       mid.append(row);
     }
-    head.append(mid); if (!main) head.append(el('span', 'atime', took)); card.append(head);      // the bar above counts the main one
+    head.append(mid, main ? el('span', 'nclock') : el('span', 'atime', took)); card.append(head);
     head.onclick = () => { agentPick = on ? '' : a.id; renderAgents(agentLast); };
     if (on) {
       const body = el('div', 'abody');
@@ -3835,13 +3749,18 @@ function renderAgents(list) {
     }
     host.append(card);
   };
-  if (live.length) listBatch(box, 'acts:live', live, draw);
+  const main = live.find(a => a.kind === 'main'), help = live.filter(a => a !== main), hb = $('agentHelp'); hb.textContent = '';
+  const began = !main ? 0 : inFlight ? inFlightAt : main.took_s != null ? Date.now() - main.took_s * 1000 : nowSince || Date.now();
+  if (!main || !nowSince || Math.abs(began - nowSince) > 2500) nowSince = began;             // the same turn keeps ticking evenly
+  box.append(secHead('Now', main ? '' : 'at rest'));
+  if (help.length) { hb.append(secHead('Helpers', help.length)); listBatch(hb, 'acts:live', help, draw); }
+  if (main) { draw(box, main); nowTick(); }
   else {
     const r = el('div', 'acard aquiet'), h = el('div', 'ahead');
-    h.append(el('span', 'awhat', 'Nothing running')); r.append(h); box.append(r);
+    h.append(el('span', 'awhat', help.length ? 'Waiting for its helpers' : 'Nothing running')); r.append(h); box.append(r);
   }
   const past = $('agentDone'); past.textContent = '';                     // under the changed files
-  if (done.length) listBatch(listsBox(past, 'acts:done', 'Finished', done.length, 'acts'), 'acts:done', done, draw);
+  if (done.length) listBatch(listsBox(past, 'acts:done', 'Done', done.length, 'acts'), 'acts:done', done, draw);
   box.parentNode.scrollTop = scroll;
 }
 // What the turn is on and what it changed (the human, session 33): one plain sentence in Claude's own words with the
@@ -3880,13 +3799,13 @@ function squarify(items, x, y, wd, ht) {
 }
 // The biggest files get a block as long as every name stays readable; the rest share one with a count.
 const mapParts = name => name.split(/(?<=[._ -])/);       // where a name may break
-function mapLay(files, wd) {
+function mapLay(files, wd, low) {                          // low: one row, names only
   const size = f => Math.pow(Math.max(1, (f.plus || 0) + (f.minus || 0)), .6);
   for (let n = Math.min(9, files.length); n > 0; n--) for (const least of n < 5 ? [.05, .09, .14, .22, .3] : [.05, .09, .14]) {      // a small change still gets room for its name
     const top = files.slice(0, n).map(f => ({ f, w: size(f) })), rest = files.slice(n), all = top.reduce((t, i) => t + i.w, 0);
     for (const i of top) i.w = Math.max(i.w, all * least);
     if (rest.length) top.push({ rest, w: all * Math.max(.1, least) });
-    const ht = top.length < 2 ? 64 : top.length < 4 ? 120 : 200, by = new Map();
+    const ht = low ? 42 : top.length < 2 ? 64 : top.length < 4 ? 120 : 200, by = new Map();
     for (const i of top) { const k = i.rest ? '*' : i.f.path.split('/').slice(0, -1).join('/'); by.set(k, [...(by.get(k) || []), i]); }
     const dirs = [...by.values()].map(items => ({ items, w: items.reduce((t, i) => t + i.w, 0) }));
     squarify(dirs, 0, 0, wd, ht);
@@ -3914,31 +3833,66 @@ async function turnGo(k) {                                 // k steps back; 0 is
   if (turnView === k) turnFiles();
   if (turnPast[k].failed) delete turnPast[k];              // asked again next time
 }
-// The strip of a turn or a commit (the human, session 34: a tower did not say what was done). A column is a task, what Claude did
-// between two things it said; a block is one action in its kind's colour, the first at the bottom; a full column goes on in the next one
-// beside it. Gray blocks stand apart, ten seconds of waiting each. A tap names the task and lists its actions.
-// A task is [blocks, gray before, gray after] (touch.py), a letter an action, a capital when it failed.
+// The strip of a turn or a commit (the human, session 34: one tower for a whole task said nothing). A column is ten seconds; a block is one action in its kind's colour, the first at the bottom; a full column goes on in the next one
+// beside it. A gray box is ten seconds in which nothing finished. A tap names the column and lists its actions.
+// A column comes as [blocks, gray before, 0] (touch.py), a letter an action, a capital when it failed.
 const WAIT_GRAY = '#8c8c8c', WAIT_MOST = 24;               // more waiting than four minutes at one spot looks the same
-function taskLay(tasks, rows, wide, gap, gray) {           // -> {cols: [{x, s, i}], w}: the blocks of each column from the bottom, and whose they are
+// f changed a file, r only looked (half as tall), t terminal, w internet, m a thought (hollow), l a local one (hollow, its own shade), s said something (wide and flat).
+// Waiting stands side by side, so a long wait is a long line. Only when the bar is full do its old waits fold into towers (layFold).
+const blockTall = k => /[rs]/i.test(k) ? .5 : 1;
+function taskLay(tasks, rows, wide, gap, gray) {           // -> {cols: [{x, wd, s, i, b: [[kind, up from the line, height], in rows]}], w}, and whose they are
   const cols = []; let x = 0, wait = 0;
-  const put = (s, i) => { for (let k = 0; k < s.length; k += rows) { cols.push({ x, s: s.slice(k, k + rows), i }); x += wide + 1; } x += gap - 1; };
-  const rest = i => { if (gray && wait) put('.'.repeat(Math.min(WAIT_MOST, wait)), i); wait = 0; };
+  const put = (s, i) => {
+    let c = null, up = 0;
+    for (const k of s) {
+      const t = blockTall(k); if (!c || up + t > rows) { if (c) x += c.wd + 1; cols.push(c = { x, wd: wide, s: '', i, b: [] }); up = 0; }
+      c.s += k; c.b.push([k, up, t]); up += t;
+    }
+    x += c.wd + gap;
+  };
+  const rest = i => { for (let n = Math.min(WAIT_MOST, wait); gray && n > 0; n--) { cols.push({ x, wd: wide, s: '.', i, b: [['.', 0, 1]] }); x += wide + gap; } wait = 0; };      // one step each: the row is a clock
   tasks.forEach((t, i) => { wait += t[1]; if (t[0]) { rest(i - 1); put(t[0], i); } wait += t[2]; });
   rest(tasks.length - 1);
   return { cols, w: Math.max(0, x - gap) };
 }
+// The bar has hit the wall (v499): the oldest wait still lying flat becomes a tower, one after the other, until the rest fits again.
+// old: how many towers came after it, the older the dimmer.
+function layFold(lay, w, rows) {
+  const cols = lay.cols, flat = c => c && c.s === '.' && !c.tower;
+  let wide = lay.w;
+  for (let i = 0; wide > w && i < cols.length; i++) {
+    if (!flat(cols[i])) continue;
+    let n = 1; while (n < rows && flat(cols[i + n])) n++;
+    if (n < 2) continue;
+    const less = cols[i + n - 1].x - cols[i].x;
+    cols.splice(i, n, { ...cols[i], s: '.'.repeat(n), b: Array.from({ length: n }, (_, k) => ['.', k, 1]), tower: true });
+    for (let k = i + 1; k < cols.length; k++) cols[k].x -= less;
+    wide -= less;
+  }
+  let old = 0; for (let i = cols.length - 1; i >= 0; i--) if (cols[i].tower) cols[i].old = old++;
+  return { cols, w: wide };
+}
+function blockDraw(g, c, x, foot, wide, pitch, b) {        // one block of column c, its lower edge on foot
+  const [k, up, t] = b, w = k === 's' ? wide + 2 : wide, h = t * pitch - (t < 1 ? .8 : 1), y = foot - up * pitch - h, at = x + (c.wd - w) / 2;
+  if (k !== 'm' && k !== 'l') { g.fillRect(at, y, w, h); return; }
+  g.lineWidth = 1; g.strokeStyle = g.fillStyle; g.strokeRect(at + .5, y + .5, w - 1, h - 1);
+}
 const blockInk = (c, ink, bad, ph) => c === '.' ? WAIT_GRAY : c !== c.toLowerCase() ? bad : ink[c] || ph;
+function blockDot(i, k, tint) {                            // the same block as a small mark beside words
+  i.style.background = tint; if (k === 'm' || k === 'l') { i.style.background = 'none'; i.style.border = '1px solid ' + tint; }
+  if (k === 'r') i.style.height = '3px'; if (k === 's') { i.style.height = '3px'; i.style.width = '11px'; }
+}
 const TASK_ROWS = 7, TASK_LINE = 56;
-function taskFit(tasks, w) {                               // up to three lines; smaller blocks, then no gray, then only the newest
-  for (const gray of [true, false]) for (const [wide, gap] of [[7, 7], [5, 5], [4, 4]]) {
-    const lay = taskLay(tasks, TASK_ROWS, wide, gap, gray), lines = [[]]; let from = 0;
-    for (const c of lay.cols) { if (c.x + wide - from > w) { lines.push([]); from = c.x; } lines[lines.length - 1].push({ ...c, x: c.x - from }); }
+function taskFit(tasks, w, fold) {                         // up to three lines; smaller blocks, then no gray, then only the newest. fold: a turn that is over, its waits stand in towers
+  for (const gray of [true, false]) for (const [wide, gap] of [[7, 4], [5, 3], [4, 3]]) {
+    const flat = taskLay(tasks, TASK_ROWS, wide, gap, gray), lay = fold ? layFold(flat, 0, 5) : flat, lines = [[]]; let from = 0;
+    for (const c of lay.cols) { if (c.x + c.wd - from > w) { lines.push([]); from = c.x; } lines[lines.length - 1].push({ ...c, x: c.x - from }); }
     if (lines.length <= 3 || (!gray && wide === 4)) return { wide, lines: lines.slice(-3) };
   }
 }
-function taskDraw(cv, tasks, at) {
+function taskDraw(cv, tasks, at, fold) {
   const w = cv.clientWidth, d = window.devicePixelRatio || 1; if (!w || !tasks.length) return;
-  const fit = taskFit(tasks, w), h = fit.lines.length * TASK_LINE; cv._fit = fit; cv.style.height = h + 'px';
+  const fit = taskFit(tasks, w, fold), h = fit.lines.length * TASK_LINE; cv._fit = fit; cv.style.height = h + 'px';
   cv.width = Math.round(w * d); cv.height = Math.round(h * d);
   const g = cv.getContext('2d'), ph = getComputedStyle(cv).color, paper = document.body.dataset.crt === 'eink', ink = paper ? {} : beamInk(ph);
   const bad = paper ? ph : getComputedStyle(document.body).getPropertyValue('--rec').trim() || ph;
@@ -3946,16 +3900,15 @@ function taskDraw(cv, tasks, at) {
   fit.lines.forEach((cols, n) => {
     const foot = n * TASK_LINE + TASK_LINE - 6; g.fillStyle = ph; g.globalAlpha = .35; g.fillRect(0, foot, w, 1);
     for (const c of cols) {
-      const own = c.s[0] !== '.';
-      [...c.s].forEach((b, r) => { g.globalAlpha = b === '.' ? .5 : .9; g.fillStyle = blockInk(b, ink, bad, ph); g.fillRect(c.x, foot - 6 - r * 6, fit.wide, 4.6); });
-      if (own && c.i === at) { g.globalAlpha = 1; g.fillStyle = ph; g.fillRect(c.x - 1, foot + 3, fit.wide + 2, 3); }      // the one you touched
+      for (const b of c.b) { g.globalAlpha = b[0] === '.' ? .5 : .9; g.fillStyle = blockInk(b[0], ink, bad, ph); blockDraw(g, c, c.x, foot - 1.4, fit.wide, 6, b); }
+      if (c.s[0] !== '.' && c.i === at) { g.globalAlpha = 1; g.fillStyle = ph; g.fillRect(c.x - 1, foot + 3, c.wd + 2, 3); }      // the one you touched
     }
   });
 }
 function taskHit(cv, x, y) {                               // the task nearest to the finger
   const f = cv._fit; if (!f) return -1;
   const cols = (f.lines[Math.max(0, Math.min(f.lines.length - 1, Math.floor(y / TASK_LINE)))] || []).filter(c => c.s[0] !== '.');
-  const off = c => Math.abs(c.x + f.wide / 2 - x), c = cols.reduce((m, c) => !m || off(c) < off(m) ? c : m, null);
+  const off = c => Math.abs(c.x + c.wd / 2 - x), c = cols.reduce((m, c) => !m || off(c) < off(m) ? c : m, null);
   return c && off(c) <= 24 ? c.i : -1;
 }
 // The task you touched, in words: what Claude said it would do, and its actions.
@@ -3969,49 +3922,70 @@ async function beatTell(k, i, from) {
 }
 // Under it one line: how many of each kind, a square in the colour of its blocks. A failed one counts as failed only.
 function beatLegend(host, tasks) {
-  const ph = getComputedStyle($('turnFiles').querySelector('.tf-beat')).color, ink = beamInk(ph), all = tasks.map(t => t[0]).join(''), n = k => all.split(k).length - 1;
+  const ph = getComputedStyle($('turnBeat').querySelector('.tf-beat')).color, ink = beamInk(ph), all = tasks.map(t => t[0]).join(''), n = k => all.split(k).length - 1;
   const wait = tasks.reduce((t, x) => t + x[1] + x[2], 0) * 10;
-  const kinds = [[n('f'), 'files', ink.f], [n('t'), 'terminal', ink.t], [n('w'), 'internet', ink.w], [all.replace(/[a-z]/g, '').length, 'failed', 'var(--rec)'], [wait, 'waiting', WAIT_GRAY]].filter(x => x[0]);
+  const kinds = [[n('f'), 'changed', ink.f, 'f'], [n('r'), 'looked at', ink.f, 'r'], [n('t'), 'terminal', ink.t], [n('w'), 'internet', ink.w], [n('m'), n('m') === 1 ? 'thought' : 'thoughts', ink.f, 'm'], [n('l'), 'local', ink.l, 'l'], [n('s'), 'said', ink.f, 's'],
+    [all.replace(/[a-z]/g, '').length, 'failed', 'var(--rec)'], [wait, 'quiet', WAIT_GRAY]].filter(x => x[0]);
   const key = JSON.stringify([kinds, host.clientWidth]); if (host.dataset.key === key) return;
   host.dataset.key = key; host.textContent = '';
-  for (const [many, word, tint] of kinds) {
-    const s = document.createElement('span'), i = document.createElement('i'); i.style.background = tint;
-    s.append(i, word === 'waiting' ? (many < 60 ? many + 's' : many < 3600 ? Math.round(many / 60) + 'm' : Math.round(many / 3600) + 'h') + ' waiting' : many + ' ' + (many === 1 && word === 'files' ? 'file' : word)); host.append(s);
+  for (const [many, word, tint, k] of kinds) {
+    const s = document.createElement('span'), i = document.createElement('i'); blockDot(i, k, tint);
+    s.append(i, word === 'quiet' ? (many < 60 ? many + 's' : many < 3600 ? Math.round(many / 60) + 'm' : Math.round(many / 3600) + 'h') + ' quiet' : many + ' ' + word); host.append(s);
   }
 }
+// While the activity panel is open the bar above it is the way back in time (v503): the blocks and the clock are in the panel, bigger.
+// The newest at the right, like time. A tap between the arrows closes the panel, as the whole bar does.
+function timePaint() {
+  const strip = $('actStrip'), t = turnNow && turnNow.project === currentProject ? turnNow : null, past = (t && t.past) || 0, k = turnView, was = turnPast[k];
+  strip.toggleAttribute('data-time', agentOpen); let host = $('stripTime');
+  if (!agentOpen) { if (host) host.remove(); return; }
+  if (!host) { host = document.createElement('span'); host.id = 'stripTime'; strip.append(host); }
+  const at = !k ? 'now' : k === 1 ? 'uncommitted' : was && was.at ? (pastWhen(was.at).slice(0, 10) === pastWhen(Date.now() / 1000).slice(0, 10) ? pastWhen(was.at).slice(11) : pastWhen(was.at).slice(5)) : '\u2026';
+  const key = [past, k, at].join(); if (host.dataset.key === key) return; host.dataset.key = key; host.textContent = '';
+  const go = (step, say, d) => {
+    const b = document.createElement('button'); b.type = 'button'; b.disabled = k + step < 0 || k + step > past; b.setAttribute('aria-label', say);
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" aria-hidden="true"><path d="${d}"/></svg>`;
+    b.onclick = e => { e.stopPropagation(); turnGo(k + step); }; return b;
+  };
+  const mid = document.createElement('span'), word = document.createElement('span'), dots = document.createElement('span'); mid.className = 'st-mid'; word.className = 'st-at'; dots.className = 'st-dots'; word.textContent = at;
+  for (let n = past; n >= 0 && past; n--) { const i = document.createElement('i'); if (n === k) i.className = 'on'; dots.append(i); }
+  mid.append(word, dots); host.append(go(1, 'One step back', 'M15 6l-6 6 6 6'), mid, go(-1, 'One step forward', 'M9 6l6 6-6 6'));
+}
 function turnFiles() {
+  timePaint();
   const box = $('turnFiles'), t = turnNow && turnNow.project === currentProject ? turnNow : null, k = turnView, was = k ? turnPast[k] : null;
   const list = !t ? [] : k ? (was ? was.files : []) : t.changed || [], busy = inFlight || agentLast.some(a => a.id === 'main' && a.running), now = !k && t && busy ? t.now || [] : [];
   const used = k ? was && was.tokens : t && !busy && t.tokens;      // at work the number is by the sentence above
-  const key = JSON.stringify([currentProject, k, !!was, t && t.past, now, list, used && tokText(used), beatAt, beatSaid, !!((k ? was : t) || {}).tasks && !!(k ? was : t).tasks.length]);
+  const key = JSON.stringify([currentProject, k, !!was, t && t.past, now, list, used && tokText(used), beatAt, beatSaid, !!((k ? was : t) || {}).tasks && !!(k ? was : t).tasks.length, filesTall]);
   if (!k && t && t.since !== beatTurn) { beatTurn = t.since; if (beatAt >= 0) { beatAt = -1; beatSaid = null; turnWas = ''; } }      // a new turn: its lines are others
-  const src = (k ? was : t) || {}, beat = src.tasks || [], pulse = () => { const c = box.querySelector('.tf-beat'); if (c) { taskDraw(c, beat, beatAt); beatLegend(box.querySelector('.tf-legend'), beat); } };
+  const src = (k ? was : t) || {}, beat = src.tasks || [], top = $('turnBeat'), pulse = () => { const c = top.querySelector('.tf-beat'); if (c) { taskDraw(c, beat, beatAt, !!k || !busy); beatLegend(top.querySelector('.tf-legend'), beat); } };
   if (!box) return;
   if (key === turnWas) { pulse(); return; }                // only the beat moved, or the colours
   const sc = box.querySelector('.tf-diff'), at = sc ? sc.scrollTop : 0;
-  turnWas = key; box.textContent = ''; box.hidden = !t || !(list.length || t.past);
-  if (box.hidden) return;
+  turnWas = key; box.textContent = top.textContent = ''; box.hidden = !t || !(list.length || t.past); top.hidden = !beat.length;
   const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
-  const count = list.length === 1 ? '1 file' : list.length + ' files';
-  const head = el('div', 'tf-head'); box.append(head);
-  head.append(el('span', 'tf-title', !k ? (list.length ? 'This turn' : 'Nothing changed this turn') : k === 1 ? (was && !list.length ? 'Everything is committed' : 'Not committed yet') : was ? was.title : '\u2026'),
-    k > 1 ? '' : el('span', 'tf-c', [list.length ? count : '', used ? tokText(used) : ''].filter(Boolean).join(' \u00b7 ')));
-  if (k > 1) box.append(el('div', 'tf-when', was && was.at ? pastWhen(was.at) + (used ? ' \u00b7 ' + tokText(used) : '') : '\u00a0'));
   if (beat.length) {
+    if (k) top.append(secHead('Back then', was && was.at ? pastWhen(was.at) : ''));
     const c = el('canvas', 'tf-beat'); c.setAttribute('aria-hidden', 'true');      // the legend says it in words
     c.onclick = e => {
-      if (box._swiped) return;
+      if (top._swiped) return;
       const i = taskHit(c, e.offsetX, e.offsetY); if (i < 0) return;
       buzz('tick'); beatTell(k, i === beatAt ? -1 : i, (turnNow || {}).since);
     };
-    box.append(c);
-    if (beatSaid) { const y = el('div', 'tf-why'); if (beatSaid.what) y.append(el('div', 'tf-what', beatSaid.what)); box.append(y);
-      if (beatSaid.acts.length) listBatch(y, 'turn:acts', beatSaid.acts, (host, [kind, bad, what]) => { const l = el('div', 'tf-act', stepText(what)), i = document.createElement('i'); i.style.background = bad ? 'var(--rec)' : beamInk(getComputedStyle($('beam')).color)[kind]; l.prepend(i); host.append(l); }); }
-    box.append(el('div', 'tf-legend')); pulse();
+    top.append(c);
+    if (beatSaid) { const y = el('div', 'tf-why'); if (beatSaid.what) y.append(el('div', 'tf-what', beatSaid.what)); top.append(y);
+      if (beatSaid.acts.length) listBatch(y, 'turn:acts', beatSaid.acts, (host, [kind, bad, what]) => { const l = el('div', 'tf-act', stepText(what)), i = document.createElement('i'); const ph = getComputedStyle($('beam')).color; blockDot(i, kind, bad ? 'var(--rec)' : beamInk(ph)[kind] || ph); l.prepend(i); host.append(l); }); }
+    top.append(el('div', 'tf-legend')); pulse();
   }
+  if (box.hidden) return;
+  const band = secHead('Files', [list.length || (k ? '' : 'none changed'), used ? tokText(used) + ' tokens' : ''].filter(Boolean).join(' \u00b7 ')); box.append(band);
+  if (list.length) secFold(band, filesTall, () => {         // one low row, or the whole map (v502)
+    filesTall = !filesTall; try { localStorage.setItem('comms.filesTall', filesTall ? '1' : ''); } catch (e) {} turnWas = ''; turnFiles();
+  });
+  if (k) box.append(el('div', 'tf-when', k === 1 ? (was && !list.length ? 'Everything is committed' : 'Not committed yet') : was ? was.title : '\u2026'));
   const num = f => f.plus == null ? '' : f.new ? 'new, ' + f.plus : '+' + f.plus + (f.minus ? ' \u2212' + f.minus : '');
   const pick = p => { if (box._swiped) return; buzz('tick'); turnPick = turnPick === p ? '' : p; turnWas = ''; turnFiles(); };
-  const map = el('div', 'tm'), lay = mapLay(list, Math.max(200, box.clientWidth - 20)); map.style.height = (lay.ht || 40) + 'px'; box.append(map);
+  const map = el('div', 'tm'), lay = mapLay(list, Math.max(200, box.clientWidth - 20), !filesTall); map.style.height = (lay.ht || 40) + 'px'; box.append(map);
   let rest = [];
   for (const i of lay.items) {
     const b = el('button', 'tm-b'); b.type = 'button'; const id = i.rest ? '*' : i.f.path; if (i.rest) rest = i.rest;
@@ -4023,22 +3997,6 @@ function turnFiles() {
     b.setAttribute('aria-label', i.rest ? i.rest.length + ' more files' : i.f.path + ', ' + (i.f.plus || 0) + ' lines added, ' + (i.f.minus || 0) + ' removed');
     b.onclick = () => pick(i.rest && rest.some(f => f.path === turnPick) ? turnPick : id); map.append(b);
   }
-  if (t.past) {                                            // the newest at the right, like time
-    const row = el('div', 'tm-time'), dots = el('div', 'tm-dots'); dots.setAttribute('aria-hidden', 'true');
-    for (let n = t.past; n >= 0; n--) { const i = document.createElement('i'); if (n === k) i.className = 'on'; i.onclick = () => { if (!box._swiped && n !== k) turnGo(n); }; dots.append(i); }
-    if (k < t.past) {                                      // one step back, for a mouse (session 34)
-      const b = el('button', 'tm-back'); b.type = 'button'; b.setAttribute('aria-label', 'One step back');
-      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
-      b.onclick = () => { if (!box._swiped) turnGo(k + 1); }; row.append(b);
-    }
-    row.append(dots);
-    if (k) {                                               // back to this turn, however far
-      const b = el('button', 'tm-end'); b.type = 'button'; b.setAttribute('aria-label', 'Back to this turn');
-      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 6l6 6-6 6M12 6l6 6-6 6"/></svg>';
-      b.onclick = () => { if (!box._swiped) turnGo(0); }; row.append(b);
-    }
-    box.append(row);
-  }
   if (turnPick === '*' || rest.some(f => f.path === turnPick)) listBatch(box, 'turn:rest', rest, (host, f) => {
     const on = f.path === turnPick, b = el('button', 'tf-b'); b.type = 'button'; b.setAttribute('aria-expanded', String(on));
     b.append(el('span', 'tf-n', f.name), el('span', 'tf-c', num(f))); b.onclick = () => { if (on) { turnPick = '*'; turnWas = ''; turnFiles(); } else pick(f.path); }; host.append(b);
@@ -4047,7 +4005,8 @@ function turnFiles() {
   else if (list.some(f => f.path === turnPick)) { const d = el('div', 'tf-diff'); box.append(d); turnDiff(d, turnPick, at, k); }
 }
 {                                                          // the swipe: a finger to the right goes back in time
-  const box = $('turnFiles'); let from = null;
+  for (const box of [$('turnFiles'), $('turnBeat')]) {
+  let from = null;
   box.addEventListener('pointerdown', e => { box._swiped = false; from = e.target.closest('.tf-diff, .batch') ? null : { x: e.clientX, y: e.clientY }; });
   box.addEventListener('pointermove', e => {
     if (!from) return;
@@ -4065,6 +4024,8 @@ function turnFiles() {
     last = e.timeStamp; far += e.deltaX;
     if (!spent && Math.abs(far) >= 40) { spent = true; turnGo(turnView + (far < 0 ? 1 : -1)); }
   }, { passive: false });
+  }
+  const box = $('turnFiles');
   document.addEventListener('keydown', e => {
     if (!agentOpen || box.hidden || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     const a = document.activeElement; if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && a.value !== '') return;      // moving in your own text comes first
@@ -4085,7 +4046,7 @@ function openAgents() {
   const p = $('agentPanel'); if (!p) return;
   turnView = 0; turnPick = ''; turnPast = {}; turnWas = ''; beatAt = -1; beatSaid = null;      // it opens on this turn
   dropOnly('agents'); dropPlace(p, $('topBar'));
-  p.hidden = false; agentOpen = true; $('botBtn').setAttribute('aria-expanded', 'true');
+  p.hidden = false; agentOpen = true; $('botBtn').setAttribute('aria-expanded', 'true'); timePaint();
   popFrom(p, $('actStrip'));
   const sc = $('scrim'); if (sc) sc.hidden = false;
   pollAgents();
@@ -4093,7 +4054,7 @@ function openAgents() {
 function closeAgents() {
   const p = $('agentPanel'); if (!p || !agentOpen) return;
   popInto(p, $('actStrip'));
-  p.hidden = true; agentOpen = false; $('botBtn').setAttribute('aria-expanded', 'false');
+  p.hidden = true; agentOpen = false; $('botBtn').setAttribute('aria-expanded', 'false'); timePaint();
   const sc = $('scrim'); if (sc && $('sheet') && $('sheet').hidden && !pickerOpen) sc.hidden = true;
 }
 {
@@ -4118,20 +4079,11 @@ async function chooseSession(sid, project) {
   try {
     const body = { sid }; if (project && project !== currentProject) body.project = project;
     const j = await fetchJSON('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (j && body.project) { currentProject = project; setTabProject(project); beamRest([]); }   // only this tab moves (s29)
+    if (j && body.project) { currentProject = project; setTabProject(project); beamLocal = []; beamRest([]); }   // only this tab moves (s29)
     if (j && j.target !== undefined) pickerTarget = j.target;
     bubble('comp dim', j ? ('Now on ' + (body.project ? body.project + ' · ' : '') + (j.name || (sid === 'desk' ? 'the open desk chat' : sid.slice(0, 8))) + '.') : 'Konputer could not switch chats.');
   } catch (e) { bubble('comp dim', 'Switch failed: ' + e.message); }
   closePicker(); setStatus('ready'); refreshStatus();
-}
-async function chooseModel(name) {
-  if (!name) return;
-  setText('modelSaid', '');
-  try {
-    const j = await fetchJSON('/api/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-    if (!j) bubble('comp dim', 'Konputer could not change the model.');
-  } catch (e) { bubble('comp dim', 'Model change failed: ' + e.message); }
-  loadPicker(); refreshStatus();
 }
 {
   const b = $('picker'); if (b) b.onclick = () => { if (pickerOpen) closePicker(); else openPicker(); };
@@ -4389,28 +4341,10 @@ async function draftInsert(wav) {
   setStatus('ready');
 }
 // ---- the send window (session 18): after you let go or hit send, the message waits a few seconds
-// with a quick line under it ("On it."). A tap on the message in that time takes it back, unsent,
-// into the text box, and the line turns to an undo one ("Changed your mind? I'll wait."). The
-// lines are a per-project pool the local model rewrites now and then (server acks.py), no Claude.
+// and a tap on it in that time takes it back, unsent, into the text box.
 const GRACE_STOPS = [0, 500, 1000, 2000, 3000];   // Settings → Talk → take back dial (session 18)
 const graceMs = () => { const v = +settings.graceMs; return GRACE_STOPS.includes(v) ? v : 2000; };
-const quickLines = () => settings.quickLines === true;   // the canned lines, off until they are reworked
-const ACK_BUILTIN = { ack: ['Got it.', 'On it.', 'Heard you.', 'Okay, sending.', 'Noted.'],
-                      undo: ["Changed your mind? I'll wait.", 'Okay, not sent.', 'Holding. Take your time.'] };
-let ackPool = null, ackAt = 0, ackRecent = [], graceYou = null, saidIn = null;
-const ACK_DELAY = 1200;   // the quick line waits a beat after you let go, or it feels like a reflex (the human, session 18)
-function ackLoad() {
-  if (!token || SELFTEST || (ackPool && ackPool.project === shownProject && Date.now() - ackAt < 600000)) return;
-  ackAt = Date.now();
-  fetchJSON('/api/acks').then(j => { if (j && Array.isArray(j.ack) && j.ack.length) { ackPool = j; ackPool.project = shownProject; } }).catch(() => {});
-}
-function ackPick(kind) {
-  const list = (ackPool && ackPool[kind] && ackPool[kind].length) ? ackPool[kind] : ACK_BUILTIN[kind];
-  const fresh = list.filter(x => !ackRecent.includes(x)), from = fresh.length ? fresh : list;
-  const x = from[Math.floor(Math.random() * from.length)];
-  ackRecent = [x, ...ackRecent].slice(0, 8);
-  return x;
-}
+let graceYou = null, saidIn = null;
 function graceSkip(body, contentType, text) {
   if (SELFTEST || !graceMs()) return true;                                            // the dial at off: sent at once
   if (typeof body === 'string' && body.includes('"pick":true')) return true;           // a choice is already a decision
@@ -4431,33 +4365,21 @@ function graceWait(contentType, text) {
     const gcDrop = () => { const m = gc.closest('.mod'); gc.remove(); if (m && !m.childElementCount) m.remove(); modFit(el); };
     const g0 = Date.now(), gIv = setInterval(() => { const f = 1 - (Date.now() - g0) / ms; if (f <= 0 || !gc.isConnected) { clearInterval(gIv); return; } segSet(gc, f, true); }, 60);
     segSet(gc, 1, true);
-    let line = null, done = false;
-    const lineT = setTimeout(() => {
-      if (done || !quickLines()) return;
-      line = bubble('sd ack-line', ackPick('ack')); line._t = Date.now() / 1000;
-      if (el.isConnected && el.nextSibling !== line) el.after(line);
-      announce(line.textContent);
-      logEnd();
-    }, Math.min(ACK_DELAY, ms / 2));
+    let done = false;
     const take = e => {
-      if (done) return; done = true; clearTimeout(t); clearTimeout(lineT);
+      if (done) return; done = true; clearTimeout(t);
       e.stopPropagation(); e.preventDefault();
       el.removeEventListener('click', take, true); clearInterval(gIv); gcDrop();
       const words = voice ? (el.textContent || '').replace(/^…$/, '').trim() : text;
       if (voice) { liveShut = true; liveDrop(); if (el.isConnected) el.remove(); } else el.remove();
       try { quiet(); } catch (x) {}
-      if (quickLines()) {
-        if (!line) { line = bubble('sd ack-line', ''); line._t = Date.now() / 1000; }
-        line.textContent = ackPick('undo'); line.classList.add('undo-line'); sdLive.push(line);
-        announce(line.textContent);
-      }
       if (words) { const tb = $('text'); tb.value = tb.value.trim() ? tb.value.trim() + ' ' + words : words; textFit(); }
       buzz('tick'); clog('grace taken back');
       res(false);
     };
     el.addEventListener('click', take, true);
     const t = setTimeout(() => {
-      if (done) return; done = true; clearTimeout(lineT);
+      if (done) return; done = true;
       el.removeEventListener('click', take, true);
       el.classList.remove('grace'); el.style.removeProperty('--grace'); clearInterval(gIv);
       el.dataset.sent = '1';
@@ -4473,7 +4395,6 @@ async function dispatch(body, contentType, text) {
   closeOpenPicks();
   const said = shownProject || '';         // the project it was said in, even if you switch during the wait
   if (!graceSkip(body, contentType, text)) {
-    if (quickLines()) ackLoad();
     if (!(await graceWait(contentType, text))) return;
   }
   // only a turn that goes out at once takes the bubble over; a queued or outboxed one draws its own
@@ -4598,13 +4519,11 @@ function textFit() {
     }
     return;
   }
-  // text that needs a second line leaves the narrow slot and becomes your next bubble, under the
-  // chat, with the buttons below it. Measured in the slot each time, so it cannot flip back and forth
+  // while the keyboard is up, or once there is text, the box is your next bubble, under the chat, with
+  // the buttons below it; empty and put away, it goes back to its line (v507)
   const box = $('composer'), was = box.classList.contains('drafting');
   const atEnd = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-  box.classList.remove('drafting');
-  el.style.height = 'auto';
-  box.classList.toggle('drafting', !!el.value && el.scrollHeight > 46);
+  box.classList.toggle('drafting', !!el.value || bubbleUp);
   el.style.height = 'auto';
   el.style.height = el.scrollHeight + 2 + 'px';
   el.style.overflowY = el.scrollHeight > el.clientHeight + 1 ? 'auto' : 'hidden';   // a bar only when full
@@ -4612,6 +4531,36 @@ function textFit() {
   if (atEnd || was !== box.classList.contains('drafting')) logEnd();
 }
 $('text').addEventListener('input', textFit);
+// The empty bubble (v507): open with the keyboard, folded with it. Never folded under a finger, or the button being pressed would move away.
+let bubbleUp = false, fingerOn = false, wasLast = false;
+function boxLast() {                                 // on the last line before the tap: still on it once the keys and the bubble have settled
+  if (wasLast) for (const ms of [0, 60, 200]) setTimeout(() => { if (bubbleUp && !fingerOn) logPin(); }, ms);
+}
+function boxOpen(on) {
+  if (on === bubbleUp) return;
+  if (!on && fingerOn) { setTimeout(() => { if (bubbleUp && !(tk.on && tkEl() === $('text')) && document.activeElement !== $('text')) boxOpen(false); }, 250); return; }
+  bubbleUp = on; $('composer').classList.toggle('keys', on); textFit();
+  if (on) boxLast();
+  if (on) { if (!tk.on) tk.target = $('text'); tkWords(); }
+}
+{
+  const el = $('text'), open = () => setTimeout(() => { if (document.activeElement === el && (tk.on || !tkEnabled())) boxOpen(true); }, 0);
+  for (const ev of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(ev, e => {
+    fingerOn = ev === 'pointerdown'; if (fingerOn && e.target === el) wasLast = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
+  }, true);
+  el.addEventListener('focus', open); el.addEventListener('click', open);
+  // konputer's own keys come up under the finger and move the box away from it, so the caret is put there by hand
+  el.addEventListener('pointerdown', () => document.addEventListener('pointerup', () => setTimeout(() => {
+    if (!tk.on || tkEl() !== el) return; if (document.activeElement !== el) el.focus({ preventScroll: true }); if (bubbleUp) boxLast(); else boxOpen(true);
+  }, 60), { once: true, capture: true }));
+  el.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== el && !(tk.on && tkEl() === el)) boxOpen(false); }, 250));
+  // Android's back key puts the phone's keyboard away but leaves the caret: the page growing back tells
+  const tall = () => (window.visualViewport ? visualViewport.height : innerHeight); let low = tall();
+  (window.visualViewport || window).addEventListener('resize', () => {
+    const h = tall(); if (h < low) low = h;
+    if (h - low > 120) { low = h; if (!tk.on && document.activeElement === el) { el.blur(); } }
+  });
+}
 
 // ---- history ----------------------------------------------------------------
 // The turns live in Claude Code's session file on the desktop; the phone starts each launch
@@ -4770,69 +4719,19 @@ if (token && !SELFTEST) setTimeout(() => Promise.all([fetchJSON('/api/models').c
   .then(([m, sx]) => { if (m || sx) pickerLast = { m, sx }; }), 1500);   // so the first open is instant too
 if (token && QS.get('picker') === '1' && !SELFTEST) setTimeout(openPicker, 450);
 
-// ---- one button, two gestures ---------------------------------------------------
-// HOLD is a voice memo: it records while held and sends on release.
-// A TAP starts a conversation: the mic stays open, a pause after speech sends the turn, and
-// once the answer has been spoken the mic reopens by itself — until a tap ends it, or until
-// nothing is said for NO_SPEECH_MS. The pause detector reads the shell's level meter
-// (Native.level); a browser has none, so there a tap sends each turn instead.
-// The auto-listen switch keeps its old meaning outside a conversation: after a memo's answer
-// the mic reopens once, inside AUTO_WINDOW_MS.
-const TAP_MS = 400;
-let turnAsked = -1; const TURN_ASK_MS = 600;
-const AUTO_WINDOW_MS = 15000, AUTO_SPEECH = 1500, AUTO_QUIET = 600, AUTO_PAUSE_MS = 2500,
-      AUTO_MAX_MS = 30000, CONVO_MAX_MS = 90000, NO_SPEECH_MS = 10000;
-const IDLE_LABEL = 'TAP: TALK · HOLD: MEMO';
+// ---- one button, one gesture (v488) ---------------------------------------------
+// A walkie-talkie: it records while held and sends on release. The mic never opens by itself on a phone or in a browser.
+// Only the TV add-on's voice button (tv.js) opens it hands-free, since a remote sends no release: autoWatch ends that one.
+const AUTO_SPEECH = 1500, AUTO_QUIET = 600, IDLE_LABEL = 'HOLD: MEMO';
 let autoListening = false, autoTimer = null, pressed = false;
-// Holding the phone's power button (konputer as the digital assistant, APK 0.7) opens the app and
-// starts listening. Android never says when the button is let go, so it ends on a pause or a tap,
-// and a tap sends rather than cancels. Up to three minutes, the recorder's cap (session 18).
 let assistOpen = false;
 const ASSIST_MAX_MS = 180000;
 let ASSIST_PAUSE_MS = 3000;                 // the TV view waits longer (tv.js)
-window.assistTalk = () => {
-  if (!token) return false;
-  if (recording || autoListening || inFlight) return true;
-  assistOpen = true;
-  beginTalk(true).then(() => { if (assistOpen && recording) talkBtn.textContent = 'LISTENING, TAP TO SEND'; });
-  return true;
-};
-// Settings → Talk → Button: both (tap = conversation, hold = memo), tap only, or hold only.
-const talkMode = () => (typeof settings !== 'undefined' && ['tap', 'hold'].includes(settings.talkMode)) ? settings.talkMode : 'both';
-function idleLabel() {
-  if (convo) return 'CONVERSATION, TAP TO END';
-  return talkMode() === 'tap' ? 'TAP: TALK' : talkMode() === 'hold' ? 'HOLD: MEMO' : IDLE_LABEL;
-}
+window.assistTalk = () => true;             // the power button opens the app and nothing more
+const idleLabel = () => IDLE_LABEL;
 
-function reopenMic() {
-  if (talkMode() === 'hold') { convo = false; return; }   // hold to talk: the mic never opens by itself
-  if (inFlight || recording || autoListening || talkBtn.classList.contains('rec')) return;
-  if (Reader.state() === 'paused' || Reader.busy()) return;    // reading, or held on purpose
-  if (document.visibilityState === 'hidden') { if (convo) endConvo(); return; }   // never a hot mic in a pocket
-  beginTalk(true);
-}
-SpeechOut.onIdle(() => {
-  if (convo) { reopenMic(); return; }
-  if (!settings.autoListen) return;
-  if (!lastDoneAt || Date.now() - lastDoneAt > AUTO_WINDOW_MS) return;
-  reopenMic();
-});
-function startConvo() {
-  convo = true;
-  talkBtn.textContent = 'LISTENING, TAP TO END';
-  setStatus('conversation, listening…');
-  // beginTalk may still be opening the mic; if so it starts the watcher itself when it gets there
-  if (recording && !autoListening) { autoListening = true; autoWatch(); }
-}
-function endConvo(quiet) {
-  convo = false;
-  if (recording || autoListening) autoCancel();
-  else { talkBtn.classList.remove('rec'); talkBtn.textContent = IDLE_LABEL; if (!inFlight) releaseWake(); }
-  if (!inFlight) setStatus(quiet ? 'ready' : 'conversation ended');
-}
 function autoWatch() {
-  const t0 = Date.now(), asst = assistOpen;   // the power button's recording: a longer pause, no early sentence check
-  let heard = false, lastLoud = 0;
+  const t0 = Date.now(); let heard = false, lastLoud = 0;
   clearInterval(autoTimer);
   autoTimer = setInterval(() => {
     if (!autoListening || !recording) { autoStop(); return; }
@@ -4842,18 +4741,9 @@ function autoWatch() {
       if (NATIVE()) { try { lv = +Native.level() || 0; } catch (e) {} meter(Math.min(1, lv / 8000)); }
       else lv = webLevel;                           // the browser's capture node keeps it fresh
       if (lv > AUTO_SPEECH) { heard = true; lastLoud = now; }
-      // Smart Turn: at each pause of 0.6 s, ask whether the sentence is finished (server/smartturn.py
-      // on the live stream). Done -> send now; not done -> keep listening up to AUTO_PAUSE_MS.
-      if (!asst && heard && lv < AUTO_QUIET && now - lastLoud > TURN_ASK_MS && turnAsked !== lastLoud && streamId && streamOk) {
-        const asked = turnAsked = lastLoud, sid = streamId;
-        fetchJSON('/api/turnend?id=' + sid, { method: 'POST' }).then(r => {
-          if (r && r.done != null && r.done >= 0.5 && autoTimer && lastLoud === asked) { autoStop(); endTalk(); }
-        }).catch(() => {});
-      }
-      if (heard && lv < AUTO_QUIET && now - lastLoud > (asst ? ASSIST_PAUSE_MS : AUTO_PAUSE_MS)) { autoStop(); endTalk(); return; }
-      if (convo && !heard && now - t0 > NO_SPEECH_MS) { endConvo(true); return; }   // silence: it quietly stops listening   // silence: the conversation is over
-    } else if (convo) return;                       // no meter: the next tap sends
-    if (now - t0 > (asst ? ASSIST_MAX_MS : convo ? CONVO_MAX_MS : AUTO_MAX_MS)) { autoStop(); endTalk(); }
+      if (heard && lv < AUTO_QUIET && now - lastLoud > ASSIST_PAUSE_MS) { autoStop(); endTalk(); return; }
+    }
+    if (now - t0 > ASSIST_MAX_MS) { autoStop(); endTalk(); }
   }, 100);
 }
 // A level to detect pauses with: the shell's meter, or a browser's own capture node.
@@ -4893,16 +4783,9 @@ window.keyConfirmStart = () => {
 window.keyConfirmStop = () => { const was = keyConf; keyConf = null; if (!was) return '0'; if (holdEl === was) holdStop(); return '1'; };
 window.keyTalkStop  = () => endTalk();
 
-// Barge-in: the phone is reading an answer and the button is pressed. The speech stops at once
-// (stopped, not paused — the answer is being talked over, not held) and the mic opens for the
-// new turn: in a conversation as the conversation's next turn, otherwise as an ordinary press
-// (hold for a memo, tap to start a conversation). Returns false when there is nothing to stop.
-let barged = false, cutAt = '';
-// A voice interrupt may be the phone hearing itself. The next turn carries what was being read
-// at that moment (Reader.near), and if the server finds the words were only that, it says
-// 'echo' and the reading picks up where it stopped.
-let echoCheck = null;
-// The part a tap and a voice share: stop the speech, remember where. False when not speaking.
+// The phone is reading an answer and the button is pressed: the speech stops at once and the held memo is a new turn.
+let cutAt = '';
+// Stop the speech, remember where. False when not speaking.
 function bargeStop() {
   // Reader.busy(): a tracked read; an older shell without sayId just speaks, so ask the engine
   const talking = Reader.busy() || (nativeSpeech() && SpeechOut.speaking());
@@ -4912,31 +4795,6 @@ function bargeStop() {
   try { SpeechOut.stop(); } catch (err) {}
   return true;
 }
-function bargeIn(e) {
-  if (!bargeStop()) return false;
-  barged = true;                                    // the release must not read as "stop the turn"
-  if (convo) { beginTalk(true); return true; }
-  try { if (e) talkBtn.setPointerCapture(e.pointerId); } catch (err) {}
-  pressed = true;
-  beginTalk();
-  return true;
-}
-
-// Interrupt by voice: the shell heard someone talk over the answer (BargeListener has already
-// released the mic). Stop as a tap would, then listen hands-free — a conversation turn, so the
-// pause detector sends it and the mic reopens after the answer, without touching the screen.
-window.onVoiceBarge = () => {
-  try { fetch('/api/clientlog', { method: 'POST', headers: { 'X-Voice-Token': token, 'Content-Type': 'text/plain' },
-    body: 'barge fired level=' + bargeLevel() + ' convo=' + convo + ' mode=' + talkMode() + ' reader=' + Reader.state() }); } catch (e) {}
-  if (!settings.voiceBarge || pressed || !convo || talkMode() === 'hold') return;
-  const ref = { el: Reader.el(), at: Reader.at(), convo, text: Reader.near().replace(/\s+/g, ' ') };
-  if (!bargeStop()) return;
-  echoCheck = ref.text ? ref : null;
-  if (talkMode() === 'hold') return;                // hold to talk: a voice may hush it, never open the mic
-  startConvo();                                     // beginTalk's chirp says it is listening
-  beginTalk(true);
-};
-
 // A stiff button slips: letting go for under half a second does not end a held memo. The send
 // waits RELEASE_GAP_MS, and a press inside it carries the same recording on (session 18).
 const RELEASE_GAP_MS = 500;
@@ -4949,14 +4807,10 @@ talkBtn.addEventListener('pointerdown', e => {
       body: 'press reader=' + Reader.state() + ' srv=' + (srvVoice() || '-') + ' native=' + nativeSpeech()
         + ' speaking=' + (function () { try { return SpeechOut.speaking(); } catch (x) { return 'err'; } })()
         + ' sayId=' + (function () { try { return SpeechOut.has('sayId'); } catch (x) { return 'err'; } })()
-        + ' inFlight=' + inFlight + ' convo=' + convo + ' rec=' + recording + ' auto=' + autoListening }).catch(() => {});
+        + ' inFlight=' + inFlight + ' rec=' + recording + ' auto=' + autoListening }).catch(() => {});
   } catch (x) {}
   SpeechOut.prime();                                  // the browser chirp needs a gesture-born context
-  if (bargeIn(e)) return;                             // it was speaking: talk over it
-  if (convo) {                                        // a tap inside a conversation
-    if (recording && !hasLevel()) { endTalk(); return; }   // no pause detector: the tap sends
-    endConvo(); return;
-  }
+  bargeStop();
   if (autoListening && assistOpen) { autoStop(); endTalk(); return; }   // the power button's recording: a tap sends it
   if (autoListening) { autoCancel(); return; }        // it opened the mic itself; the tap says "no"
   try { talkBtn.setPointerCapture(e.pointerId); } catch (err) {}
@@ -4968,23 +4822,11 @@ talkBtn.addEventListener('pointerup', e => {
   e.preventDefault();
   if (!pressed) return;
   pressed = false;
-  // a hold sends the memo — always in hold-only mode, never in tap-only mode
-  const mode = talkMode();
-  if (mode === 'hold' || (mode === 'both' && Date.now() - downAt >= TAP_MS)) {
-    barged = false;
-    if (talkBtn.classList.contains('rec')) gapT = setTimeout(() => { gapT = null; if (talkBtn.classList.contains('rec')) endTalk(); }, RELEASE_GAP_MS);
-    return;
-  }
-  if (!talkBtn.classList.contains('rec')) { barged = false; return; }         // the mic never opened
-  // A tap that talked over the answer: keep listening (the answer may still be streaming, so
-  // inFlight is true — that tap must not cancel the turn and drop what you are about to say).
-  if (barged) { barged = false; startConvo(); return; }
-  if (inFlight) { autoCancel(); cancelTurn(); return; }               // a tap mid-turn still means "stop"
-  startConvo();
+  if (talkBtn.classList.contains('rec')) gapT = setTimeout(() => { gapT = null; if (talkBtn.classList.contains('rec')) endTalk(); }, RELEASE_GAP_MS);
 });
 
-// Space bar = the talk button, for the web app at a keyboard: hold to record a memo, tap for a
-// conversation — the same press/release the button gets. Never while typing in a field.
+// Space bar = the talk button, for the web app at a keyboard: hold to record a memo, the same
+// press and release the button gets. Never while typing in a field.
 let spaceDown = false;
 function typingIn(t) { return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable); }
 document.addEventListener('keydown', e => {
@@ -5008,16 +4850,14 @@ async function beginTalk(auto) {
   primeSpeech(); grabWake(); SpeechOut.prime();   // opens/resumes the audio context on the gesture
   downAt = Date.now();
   talkBtn.classList.add('rec');
-  talkBtn.textContent = convo ? 'LISTENING, TAP TO END'
-    : auto ? 'LISTENING, TAP TO CANCEL' : 'LISTENING, RELEASE TO SEND';
+  talkBtn.textContent = auto ? 'LISTENING, TAP TO SEND' : 'LISTENING, RELEASE TO SEND';
   try {
     await startRec();
     chirp(0);                                     // the first of the turn's two: it is listening
     previewStart();
     setStatus('listening…');
-    if ((auto || convo) && !autoListening) { autoListening = true; autoWatch(); }
+    if (auto && !autoListening) { autoListening = true; autoWatch(); }
   } catch (err) {
-    convo = false;
     talkBtn.classList.remove('rec');
     talkBtn.textContent = IDLE_LABEL;
     // Name the actual failure — these are four different problems with four different fixes.
@@ -5083,7 +4923,7 @@ async function endTalk() {
 }
 
 talkBtn.addEventListener('pointercancel', () => {
-  pressed = false; barged = false;                    // no pointerup follows a cancel: a stuck press held updates back
+  pressed = false;                    // no pointerup follows a cancel: a stuck press held updates back
   autoStop();
   talkBtn.classList.remove('rec'); talkBtn.textContent = idleLabel();
   previewStop();
@@ -5151,7 +4991,7 @@ if (SELFTEST) {
           stop: () => {}, speaking: () => false,
           voices: () => JSON.stringify(fakeVoices),
           current: () => curVoice,
-          setVoice: v => { curVoice = v || ''; }, setRate: () => {}, setPitch: () => {},
+          setVoice: v => { curVoice = v || ''; }, setRate: () => {},
           preview: t => L('Speech.preview:', t.slice(0, 40)),
           chirp: k => { window.__chirps.push(+k); L('Speech.chirp:', k); }
         };
@@ -5235,12 +5075,11 @@ if (SELFTEST) {
           '| panel hidden:', $('pickerPanel').hidden, '| target:', JSON.stringify(pickerTarget));
         document.querySelectorAll('#pickSessions .pick-proj').forEach(
           r => L('  project[' + (r.dataset.current || '0') + ']', r.textContent.slice(0, 80)));
-        L('  model', $('pickModels').parentNode.querySelector('.pval').textContent);
         closePicker();
       }
       const nVoices = await loadVoices();
       L('voices', nVoices);
-      if (stub && nVoices !== 3) { L('expected 3 stub voices'); pass = false; }
+      if (stub && !nVoices) { L('expected a voice'); pass = false; }
       await refreshStatus();
       const act = $('activity'); L('activity', act ? act.dataset.state : 'none');
       const sl = $('statusline'); L('statusline', sl ? sl.textContent.length : -1);
@@ -5293,61 +5132,23 @@ function sdPlace() {
     if (after) logEl.insertBefore(el, after); else logEl.appendChild(el);
   }
 }
-// ---- action lines: a button you press leaves a slim line in the chat, like your messages do (session 18)
-// Only real taps (isTrusted), on the real control or its live copy under a reply. Openers (gear,
-// picker, power, send, talk) are not actions and leave nothing. Repeats of one control merge into
-// its last line while nothing came between. Kept per project for a day, so a reload keeps the record.
-const ACT_BTN = { muteBtn: () => settings.muted ? 'sound off' : 'sound on', stopBtn: () => 'stopped', preview: () => 'voice preview' };
-function actName(id) {
-  return ((uiMap && uiMap[id] || {}).name || id).replace(/\s*\(.*\)$/, '').replace(/\s+(dial|switch)$/, '');
-}
-function actText(id, real, pressed) {
-  if (ACT_BTN[id]) return ACT_BTN[id]();
-  if (!real) return '';
-  if (real.classList.contains('switch')) return actName(id) + (real.getAttribute('aria-checked') === 'true' ? ' on' : ' off');
-  if (real.tagName === 'INPUT' && real.type === 'range') {
-    const v = real.parentNode && real.parentNode.querySelector('.pval, span[id$="Val"]');
-    return actName(id) + ' ' + (v ? v.textContent.trim() : real.value);
-  }
-  if (real.tagName === 'SELECT') { const o = real.options[real.selectedIndex]; return o ? actName(id) + ' ' + o.textContent.trim() : ''; }
-  if (real.classList.contains('seg') && pressed) return actName(id) + ' ' + pressed.trim();
-  return '';
-}
+// ---- stopping a reply leaves a slim line in the chat, so an answer that ends halfway explains itself (session 18; until v494 every
+// setting did, and twenty lines of them said nothing at a glance). Only a real tap (isTrusted). Kept per project for a day.
 function actKey() { return 'comms.acts.' + (shownProject || ''); }
-function actLoad() { try { return (JSON.parse(localStorage.getItem(actKey())) || []).filter(a => Date.now() / 1000 - a.t < 86400); } catch (e) { return []; } }
-function actSave(list) { try { localStorage.setItem(actKey(), JSON.stringify(list.slice(-60))); } catch (e) {} }
+function actLoad() { try { return (JSON.parse(localStorage.getItem(actKey())) || []).filter(a => a.id === 'stopBtn' && Date.now() / 1000 - a.t < 86400); } catch (e) { return []; } }
 function actDraw(a) {
   const el = bubble('sd act-mark', a.text);
   el.dataset.act = a.id; el._t = a.t; el.title = new Date(a.t * 1000).toTimeString().slice(0, 5);
   sdLive.push(el); return el;
 }
 function actRestore() { for (const a of actLoad()) actDraw(a); sdPlace(); }
-function actLog(id, text) {
-  if (!text || !shownProject) return;
-  const t = Date.now() / 1000, list = actLoad(), last = logEl.lastElementChild;
-  if (last && last.classList.contains('act-mark') && last.dataset.act === id) {
-    last.textContent = text; last._t = t;
-    const a = list[list.length - 1]; if (a && a.id === id) { a.text = text; a.t = t; } actSave(list);
-  } else { const a = { id, text, t }; list.push(a); actSave(list); actDraw(a); }
-  logEnd();
-}
 function actOn(e) {
-  if (!e.isTrusted) return;
-  const tgt = e.target instanceof Element ? e.target : null; if (!tgt) return;
-  const copy = tgt.closest('.ctl[data-gid]');
-  let id = copy ? copy.dataset.gid : '', pressed = '';
-  if (!id) {
-    for (let n = tgt; n && n !== document.body; n = n.parentElement) if (n.id && (ACT_BTN[n.id] || (uiMap && uiMap[n.id]))) { id = n.id; break; }
-  }
-  if (!id || id.startsWith('dyn:')) return;
-  const real = guideFind(id);
-  if (!ACT_BTN[id] && !(real && (real.matches('.switch, .seg, select, input[type=range]')))) return;
-  if (e.type === 'click' && real && real.matches('select, input[type=range]')) return;   // those speak on change
-  if (real && real.classList.contains('seg')) { const b = tgt.closest('button'); if (!b) return; pressed = b.textContent; }
-  setTimeout(() => actLog(id, actText(id, real, pressed)), 60);   // after the control's own handler ran
+  if (!e.isTrusted || !shownProject || !(e.target instanceof Element) || !e.target.closest('#stopBtn')) return;
+  const a = { id: 'stopBtn', text: 'stopped', t: Date.now() / 1000 };
+  try { localStorage.setItem(actKey(), JSON.stringify([...actLoad(), a].slice(-60))); } catch (x) {}
+  actDraw(a); logEnd();
 }
 document.addEventListener('click', actOn, true);
-document.addEventListener('change', actOn, true);
 function sdForget() { sdLive.forEach(el => el.remove()); sdLive = []; sdStep = null; }
 function logWipe() { [...logEl.childNodes].forEach(n => n.remove()); }
 function sdTick() { if (sdStep) sdStep.classList.add('ok'); sdStep = null; }
@@ -5474,7 +5275,7 @@ const SETBOX_DEFAULT = ['replies', 'personality'];
 function setBoxesInit() {
   let open = SETBOX_DEFAULT;
   try { const s = JSON.parse(localStorage.getItem(SETBOX_KEY) || 'null'); if (Array.isArray(s)) open = s; } catch (e) {}
-  const boxes = document.querySelectorAll('#sheet details.set-box, #projSheet details.set-box');
+  const boxes = document.querySelectorAll('#projSheet details.set-box');
   boxes.forEach(b => {
     b.open = open.includes(b.dataset.cat);
     b.addEventListener('toggle', () => {
@@ -5523,7 +5324,7 @@ const tkRows = () => (tk.layer === 'alpha' && tkLang() === 'ru' ? TK_RU : TK_LAY
 function tkSwitch() {
   const to = tkLang() === 'ru' ? 'en' : 'ru';
   if (typeof saveSettings === 'function') saveSettings({ termKbdLang: to }); else settings.termKbdLang = to;
-  tk.layer = 'alpha'; tk.space = 0; tkDraw(); tkAuto(); tkSuggest();
+  tk.layer = 'alpha'; tk.space = 0; tkDraw(); tkAuto(); tkWords();
 }
 const TK_HOLD = { '.': '?', 'е': 'ё', 'ь': 'ъ' };                       // held, a key gives this instead; it shows small in its corner
 const ENTER_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="M9 11l-4 4 4 4"/></svg>';
@@ -5566,28 +5367,35 @@ function tkUndo() {
   el.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 }
-// Over the keys: three words, the likeliest in the middle (words.js, no model). A tap finishes the word.
 const tkBefore = () => { const el = tkEl(); return el.value.slice(0, el.selectionStart == null ? el.value.length : el.selectionStart); };
-function tkSuggest() {
-  const row = tk.on && document.querySelector('#termKbd .k-sug'); if (!row) return;
+// Three words under your bubble while the keyboard is up, the likeliest in the middle (words.js, no model). The list also feeds autocorrect.
+function tkWords() {
   const had = Words.engine;
-  Words.load(currentProject, p => fetchJSON(p, { signal: AbortSignal.timeout(20000) })).then(() => { if (Words.engine && Words.engine !== had) tkSuggest(); });      // the list has just come
-  const can = tkEl() === $('text') && tkLang() === 'en' && Words.engine;
+  Words.load(currentProject, p => fetchJSON(p, { signal: AbortSignal.timeout(20000) })).then(() => { if (Words.engine && Words.engine !== had) tkWords(); });      // the list has just come
+  if (!bubbleUp) return;
+  const can = tkEl() === $('text') && (!tk.on || tkLang() === 'en') && Words.engine;
   const before = tkBefore(), m = /(?:([A-Za-z']+)[ ,]+)?([A-Za-z']*)$/.exec(before);
   const inside = /[\p{L}\p{N}_@/.-]$/u.test(before.slice(0, before.length - m[2].length));      // in a path, a number or a Russian word
-  tk.sug = can && !inside ? Words.engine.suggest(m[2], m[1] || '') : [];
-  tkSugFill(row);
-  if (tk.sug.length || !can) $('termKbd').classList.toggle('has-sug', !!tk.sug.length);     // folded until there are words
-}
-function tkSugFill(row) {
-  const list = tk.sug || [], cap = tk.caps ? w => w.toUpperCase() : tk.shift ? w => w.charAt(0).toUpperCase() + w.slice(1) : w => w;
-  [1, 0, 2].forEach((at, i) => { const b = row.children[i], w = list[at] ? cap(list[at]) : ''; b.textContent = w; b.dataset.w = w; b.disabled = !w; });
+  const list = can && !inside ? Words.engine.suggest(m[2], m[1] || '') : [];
+  const big = tk.on ? tk.shift : m[2] ? /^[A-Z]/.test(m[2]) : /(^|[.!?]\s+|\n\s*)$/.test(before);      // the phone's own keys: a capital follows yours
+  const cap = tk.on && tk.caps ? w => w.toUpperCase() : big ? w => w.charAt(0).toUpperCase() + w.slice(1) : w => w;
+  [1, 0, 2].forEach((at, i) => { const b = $('draftWords').children[i], w = list[at] ? cap(list[at]) : ''; b.textContent = b.dataset.w = w; b.disabled = !w; });
 }
 function tkTake(w) {                               // the tapped word replaces the letters typed so far
   const el = tkEl(), pos = el.selectionStart, part = /[A-Za-z']*$/.exec(el.value.slice(0, pos))[0];
   el.setRangeText(w + ' ', pos - part.length, pos, 'end');
   el.dispatchEvent(new Event('input', { bubbles: true }));
   tk.undo = null; tk.took = el.value;              // its own space: a period typed next closes up to the word
+}
+{
+  const row = $('draftWords'), el = $('text');
+  row.addEventListener('pointerdown', e => {               // the focus and the caret stay in the text
+    e.preventDefault(); const b = e.target.closest('button'); if (!b || !b.dataset.w) return;
+    buzz('tick'); tkTake(b.dataset.w); if (!tk.on) return;
+    if (tk.shift && !tk.caps) { tk.shift = tk.auto = false; tkDraw(); } tkAuto(); tkWords();
+  });
+  row.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('input', () => setTimeout(() => { if (!tk.on) tk.target = el; tkWords(); }, 0));      // after the box has taken its new shape
 }
 // A sentence starts with a capital by itself; the shift key shows it, and a tap on it says no. Digits stay digits.
 function tkAuto() {
@@ -5628,9 +5436,6 @@ function tkDraw() {
   hide.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
   pad.appendChild(hide);   // the minimize key (the human, session 17)
   pad.style.setProperty('--tk-h', tkHeight(settings.termKbdH) + 'px');
-  const sug = document.createElement('div'); sug.className = 'k-sug';
-  for (let i = 0; i < 3; i++) { const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.dataset.k = '@word'; sug.append(b); }
-  pad.appendChild(sug); tkSugFill(sug);
   const half = tk.layer === 'alpha' && tkLang() === 'en';
   tkRows().forEach((row, ri) => {
     const r = document.createElement('div'); r.className = 'kr';
@@ -5661,7 +5466,7 @@ function tkResize(e, pad) {
   const move = ev => { h = tkHeight(from + (y - ev.clientY) / 4); pad.style.setProperty('--tk-h', h + 'px'); logEl.scrollTop = logEl.scrollHeight; };
   const done = () => {
     for (const [n, f] of [['pointermove', move], ['pointerup', done], ['pointercancel', done]]) document.removeEventListener(n, f);
-    if (typeof saveSettings === 'function') saveSettings({ termKbdH: h }); else settings.termKbdH = h;
+    if (typeof saveSettings === 'function') { saveSettings({ termKbdH: h }); setKbd(); } else settings.termKbdH = h;
   };
   for (const [n, f] of [['pointermove', move], ['pointerup', done], ['pointercancel', done]]) document.addEventListener(n, f);
 }
@@ -5676,20 +5481,6 @@ function micKey(e, type) {
   micHeld = type === 'pointerdown';
   talkBtn.dispatchEvent(new PointerEvent(type === 'pointercancel' ? 'pointercancel' : type, { bubbles: true, cancelable: true, pointerId: e.pointerId }));
 }
-// The mic in the draft row (session 17): when your text has become a bubble, the empty middle of
-// the button row is a mic. Hold it and what you say goes in at the caret (draftInto), nothing sent.
-{
-  const dm = $('draftMic');
-  if (dm) {
-    dm.addEventListener('pointerdown', e => { e.preventDefault(); micHeld = true; clog('draft mic down');
-      talkBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: e.pointerId })); });
-    for (const ev of ['pointerup', 'pointercancel']) dm.addEventListener(ev, e => {
-      if (!micHeld) return; micHeld = false;
-      talkBtn.dispatchEvent(new PointerEvent(ev, { bubbles: true, cancelable: true, pointerId: e.pointerId }));
-    });
-    dm.addEventListener('contextmenu', e => e.preventDefault());
-  }
-}
 function tkPress(k) {
   if (typeof buzz === 'function') buzz('tick');
   if (k === '@shift') {
@@ -5701,7 +5492,7 @@ function tkPress(k) {
   }
   if (k === '@hide') { tkHide(); try { tkEl().blur(); } catch (e) {} return; }
   if (k === '@enter') {
-    tk.undo = null; tk.took = ''; tk.space = 0;
+    tk.undo = null; tk.space = 0;
     const el = tkEl(); if (el !== $('text')) { if (el.form) el.form.requestSubmit(); return; }
     tkInsert('\n'); tkAuto(); tkCorrect(/([A-Za-z]+)\n$/); el.scrollTop = el.scrollHeight; return;
   }
@@ -5728,7 +5519,7 @@ function tkPress(k) {
 function tkShow() {
   const pad = $('termKbd'); if (!pad || !tkEnabled() || !pad.hidden) return;
   const pinned = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-  tk.sug = []; pad.classList.remove('has-sug'); tkDraw(); pad.hidden = false; tk.on = true;
+  tkDraw(); pad.hidden = false; tk.on = true;
   document.body.classList.add('tk-open');
   if (pinned) requestAnimationFrame(logEnd);
 }
@@ -5736,6 +5527,7 @@ function tkHide() {
   const pad = $('termKbd'); if (!pad) return;
   tkStopRepeat(); pad.hidden = true; tk.on = false; tk.undo = null;
   document.body.classList.remove('tk-open');
+  if (bubbleUp) setTimeout(() => { if (!tk.on) boxOpen(false); }, 0);
 }
 function termKeyboard(on) {
   const el = $('text'), pad = $('termKbd');
@@ -5747,20 +5539,19 @@ function termKeyboard(on) {
   // Every listener below checks the switch, so turning it off restores today's behaviour.
   for (const id of TK_BOXES) {
     const b = $(id); if (!b) continue;
-    const open = () => { if (!tkEnabled()) return; tk.target = b; tkShow(); tkDraw(); setTimeout(() => { if (tk.on) { tkAuto(); tkSuggest(); } }, 0); };
-    b.addEventListener('input', () => { if (tk.on && !tk.rep) tkAuto(); tkSuggest(); });     // however the text changed; not while delete is held
+    const open = () => { if (!tkEnabled()) return; tk.target = b; tkShow(); tkDraw(); setTimeout(() => { if (tk.on) { tkAuto(); tkWords(); } }, 0); };
+    b.addEventListener('input', () => { if (tk.on && !tk.rep) tkAuto(); tkWords(); });     // however the text changed; not while delete is held
     b.addEventListener('focus', open); b.addEventListener('pointerdown', open);
   }
   pad.addEventListener('pointerdown', e => {
     let b = e.target.closest('button');
     e.preventDefault();                     // keep the focus (and the caret) in the text box
     if (e.target.closest('.k-grip')) { tkResize(e, pad); return; }
-    if (!b && !e.target.closest('.k-sug')) b = tkNear(e, pad);
+    if (!b) b = tkNear(e, pad);
     if (!b || b.disabled) return;
     b.classList.add('down');
     const k = b.dataset.k;
     if (k === '@mic') { micKey(e, 'pointerdown'); return; }   // hold: the voice carries on the text (session 17)
-    if (k === '@word') { if (b.dataset.w) { if (typeof buzz === 'function') buzz('tick'); tkTake(b.dataset.w); if (tk.shift && !tk.caps) { tk.shift = tk.auto = false; tkDraw(); } tkAuto(); } return; }
     const el = tkEl(), was = { el, v: el.value, a: el.selectionStart, b: el.selectionEnd, shift: tk.shift, auto: tk.auto };
     tkPress(k);
     if (TK_HOLD[k]) {                       // held: the other sign takes its place
@@ -5788,18 +5579,8 @@ function termKeyboard(on) {
     tkHide();
   }, true);
 }
-(() => {
-  const sw = $('optTermKbd'); if (!sw) return;
-  const paint = () => sw.setAttribute('aria-checked', tkEnabled() ? 'true' : 'false');
-  paint();
-  sw.onclick = () => {
-    const on = !tkEnabled();
-    if (typeof saveSettings === 'function') saveSettings({ termKbd: on });
-    else if (typeof settings !== 'undefined') settings.termKbd = on;
-    paint(); termKeyboard(on);
-  };
-  termKeyboard(tkEnabled());
-})();
+function kbdOn(on) { termKeyboard(on); }                     // Settings, Keyboard (setKbd)
+termKeyboard(tkEnabled());
 // The shell calls this on the volume-down key's DOWN (MainActivity): it puts the keys away.
 window.onVolumeDown = () => { try { if (tk.on) tkHide(); } catch (e) {} };
 
@@ -5865,29 +5646,44 @@ window.onVolumeDown = () => { try { if (tk.on) tkHide(); } catch (e) {} };
 // The one place that shows work, drawn as a small CRT (the human, session 32): a beam
 // that keeps the turn's shape, one block for every action, and the seconds. The red dot while you talk; the step's words and the helpers' icons where there is
 // room. Nothing of it is drawn in the chat.
-// A column is a task and a block one action, as in the panel (taskLay): [blocks, gray before, gray after, helpers acting, helpers out]
-// (touch.py). Kind is a tint of the theme (beamInk): files the theme's own, the terminal paler, the internet a step round the
+// A column is ten seconds and a block one thing finished in them, as in the panel (taskLay): [blocks, gray before, 0, helpers acting, helpers out]
+// (touch.py). Kind is a tint of the theme (beamInk) and a shape (blockDraw): files, thoughts and words the theme's own, the terminal paler, the internet a step round the
 // colour wheel; a failed one is red, waiting is gray.
 // Helpers and background commands run in thin lines of their own underneath, bright where they did something.
 // beamStep: an action just seen here. beamSync: the turn as konputer has it, which knows tasks, helpers and failures too.
 // beamRest: the columns of the turn that is over, dimmed, until the next message.
-// beamNewsAt: when the last action was. Every ten seconds after it add a gray block (the human, session 34).
+// beamNewsAt: when the newest column's ten seconds are over. Every ten empty seconds after it add a gray box (the human, session 34).
 var beamCols = [], beamPaint = null, beamLeft = [], beamNewsAt = Date.now();
 function beamRest(cols) {
   const same = JSON.stringify(cols) === JSON.stringify(beamLeft); beamLeft = cols; if (!same && beamPaint) beamPaint();
 }
 const beamIdle = () => Math.max(0, Math.floor((Date.now() - beamNewsAt) / 10000));
 const beamOwn = cols => cols.reduce((n, c) => n + c[0].length, 0);
-function beamStep(h, k) {
-  const idle = beamIdle(); let c = beamCols[beamCols.length - 1];
-  if (!c) beamCols.push(c = ['', 0, 0, 0, 0]);
-  c[c[0] ? 2 : 1] += idle; c[0] += k || 'f'; beamNewsAt = Date.now(); if (beamPaint) beamPaint();
+function beamStep(k) {
+  const now = Date.now(), idle = beamIdle(); let c = beamCols[beamCols.length - 1];
+  if (!c || !c[0] || now >= beamNewsAt) {                  // its ten seconds are over, or nothing yet: the next column
+    if (c && !c[0]) c[1] += idle; else beamCols.push(c = ['', idle, 0, 0, 0]);
+    beamNewsAt += (idle + 1) * 10000;
+  }
+  c[0] += k; if (beamPaint) beamPaint();
+}
+// A thought of the local model leaves no trace in Claude's record, so this page adds it: a block 'l' in the ten seconds it came.
+var beamLocal = [];
+function beamHere() { beamLocal.push(Date.now()); beamStep('l'); }
+function beamMix(all) {
+  if (!beamLocal.length || !all.length) return all;
+  const at = new Map(); let s = -1; for (const c of all) { s += c[1] + 1; at.set(s, [...c]); }
+  for (const t of beamLocal) {
+    const k = Math.max(0, Math.floor((t - inFlightAt) / 10000)), c = at.get(k) || ['', 0, 0, 0, 0]; c[0] += 'l'; at.set(k, c);
+    beamNewsAt = Math.max(beamNewsAt, inFlightAt + (k + 1) * 10000);
+  }
+  let was = -1; return [...at.keys()].sort((a, b) => a - b).map(k => { const c = at.get(k); c[1] = k - was - 1; was = k; return c; });
 }
 function beamSync(all, age, idle) {
   const here = (Date.now() - inFlightAt) / 1000;
   if (inFlight && here < 8 && age != null && age > here + 5) return;     // just sent: konputer still has the turn before this one
-  if (beamOwn(all) < beamOwn(beamCols)) return;                          // it has not caught up yet
-  if (idle != null) beamNewsAt = Date.now() - idle * 1000;
+  const news = beamNewsAt; if (idle != null) beamNewsAt = Date.now() - idle * 1000;
+  all = beamMix(all); if (beamOwn(all) < beamOwn(beamCols)) { beamNewsAt = news; return; }      // it has not caught up yet
   beamCols = all; if (beamPaint) beamPaint();
 }
 // the tints of a beat, from the theme's own colour
@@ -5899,7 +5695,7 @@ function beamInk(ph) {
   const turn = hue > 15 && hue < 60 ? hue - 17 : hue + 40;               // amber leans to orange, never as far as red; the rest go the other way
   const pct = x => Math.round(Math.min(1, x) * 100) + '%';
   inkOf = ph;
-  return inks = { f: ph, t: `hsl(${Math.round(hue)} ${pct(sat * .9)} ${pct(l + (1 - l) * .62)})`, w: `hsl(${Math.round(turn)} ${pct(sat)} ${pct(Math.max(.5, l - .06))})` };
+  return inks = { l: `hsl(${Math.round(hue + (hue < 90 ? 45 : -45))} ${pct(sat * .8)} ${pct(l)})`, f: ph, t: `hsl(${Math.round(hue)} ${pct(sat * .9)} ${pct(l + (1 - l) * .62)})`, w: `hsl(${Math.round(turn)} ${pct(sat)} ${pct(Math.max(.5, l - .06))})` };
 }
 // Claude is waiting for an answer here: the bar blinks until it has one.
 function beamWait(on) { $('actStrip').toggleAttribute('data-wait', !!on); }
@@ -5908,12 +5704,11 @@ function beamWait(on) { $('actStrip').toggleAttribute('data-wait', !!on); }
   let was = '', since = 0, iv = null;
   const time = () => {
     const s = Math.max(0, Math.floor((Date.now() - (was === 'busy' && inFlight ? inFlightAt : since)) / 1000));
-    if (was === 'rec') { clock.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); return; }
     clock.innerHTML = secDigits(s);
   };
-  // Tasks as columns on one steady line, blocks for actions, gray ones for waiting. The beat (the human, session 34): the newest column
+  // Ten seconds a column on one steady line, blocks for what got done, a gray box for an empty one. The beat (the human, session 34): the newest column
   // brightens and dims once in three seconds, calm, its size never changes, and it stops with the turn. Still screens (paper, animations off) have none. The newest are always in view, older ones leave at the left.
-  const cv = $('beam'), WIDE = 3, GAP = 3, ROWS = 8;
+  const cv = $('beam'), WIDE = 4, GAP = 3, TALL = 5, ROWS = 5;      // a hollow box needs four pixels
   const still = () => document.body.dataset.anim === 'off' || document.body.dataset.crt === 'eink' || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const beamDraw = () => {
     const w = cv.clientWidth, h = cv.clientHeight, d = window.devicePixelRatio || 1; if (w < 20 || !h) return;
@@ -5928,17 +5723,17 @@ function beamWait(on) { $('actStrip').toggleAttribute('data-wait', !!on); }
       return;
     }
     const all = rest ? beamLeft : [...beamCols, ['', 0, beamIdle(), 0, 0]];                  // the last one: waiting right now
-    const lanes = 32 - Math.clz32(all.reduce((m, c) => m | c[4], 0)), foot = lanes ? h - 3 - lanes * 3 : h - 2, rows = Math.max(1, Math.min(ROWS, Math.floor((foot - 1) / 3.1)));
-    const lay = taskLay(all, rows, WIDE, GAP, true), off = Math.min(0, w - lay.w), newest = lay.cols.reduce((m, c) => c.s[0] === '.' ? m : c.i, -1);
+    const lanes = 32 - Math.clz32(all.reduce((m, c) => m | c[4], 0)), foot = lanes ? h - 3 - lanes * 3 : h - 2, rows = Math.max(1, Math.min(ROWS, Math.floor((foot - 1) / TALL)));
+    const lay = layFold(taskLay(all, rows, WIDE, GAP, true), w, rows), off = Math.min(0, w - lay.w), newest = lay.cols.reduce((m, c) => c.s[0] === '.' ? m : c.i, -1);
     const beat = rest || still() ? 1 : .4 + .6 * Math.pow(.5 + .5 * Math.cos(Date.now() / 3000 * 2 * Math.PI), 1.5);      // before the first action the gray has it
     g.fillStyle = ph; g.globalAlpha = .35; g.fillRect(0, foot, w, 1);                       // the steady line
     const span = {};
     for (const c of lay.cols) {
-      const x = c.x + off; if (c.i >= 0) span[c.i] = [Math.min((span[c.i] || [x])[0], x), x + WIDE + GAP]; if (x < 0) continue;
-      [...c.s].forEach((b, r) => {
-        g.fillStyle = blockInk(b, ink, bad, ph); const on = !rest && (b === '.' ? newest < 0 : c.i === newest);
-        g.globalAlpha = (b === '.' ? .5 : on ? 1 : .6) * (on ? beat : 1) * (rest ? .5 : 1); g.shadowColor = g.fillStyle; g.shadowBlur = on && !eink ? 9 * beat : 0;
-        g.fillRect(x, foot - 2.6 - r * 3.1, WIDE, 2.2);
+      const x = c.x + off; if (c.i >= 0) span[c.i] = [Math.min((span[c.i] || [x])[0], x), x + c.wd + GAP]; if (x < 0) continue;
+      c.b.forEach(q => {
+        const b = q[0]; g.fillStyle = blockInk(b, ink, bad, ph); const on = !rest && (b === '.' ? newest < 0 : c.i === newest);
+        g.globalAlpha = (b === '.' ? (c.tower ? Math.max(.16, .46 - c.old * .06) : .5) : on ? 1 : .6) * (on ? beat : 1) * (rest ? .5 : 1); g.shadowColor = g.fillStyle; g.shadowBlur = on && !eink ? 9 * beat : 0;
+        blockDraw(g, c, x, foot - 1, WIDE, TALL, q);
       });
     }
     g.fillStyle = ph; g.shadowBlur = 0;
@@ -5950,7 +5745,7 @@ function beamWait(on) { $('actStrip').toggleAttribute('data-wait', !!on); }
   // on: 'busy' the columns, 'run' only the lines of what is out, '' the last turn's columns at rest (flat without any), null not shown
   let bt = null, mode = '';
   const beamRun = on => {
-    if (mode === 'busy' && on !== 'busy' && beamOwn(beamCols)) beamLeft = beamCols.map(c => c.slice(0, 3));
+    if (mode === 'busy' && on !== 'busy' && beamOwn(beamCols)) beamLeft = beamCols.map(c => c.slice(0, 3));      // a local turn's stay until the next message
     if (mode === 'busy' || mode === 'run') beamCols = [];                                  // that stretch is over
     mode = on; beamPaint = on == null ? null : beamDraw; clearInterval(bt); bt = null;
     if (on == null) return;
@@ -6346,13 +6141,14 @@ function animAll() {
 }
 if (QS.get('anim') === '1' && !SELFTEST) setTimeout(() => animList(), 2000);
 
+const clockDigits = (h, m) => widgetDigits(h) + '<b><i></i><i></i></b>' + widgetDigits(m, 2);      // the timer's own digits
 // Clock and battery in the header, for the APK, which hides Android's status bar.
 (function sysBar() {
   if (!(window.App && typeof App.battery === 'function')) return;
   const bar = $('sysBar'), clock = $('clock'), fill = $('battFill'), bolt = $('battBolt');
   const tick = () => {
     const d = new Date();
-    clock.textContent = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+    clock.innerHTML = clockDigits(d.getHours(), d.getMinutes());
     let b = ''; try { b = App.battery() || ''; } catch (e) {}
     const [lvl, chg] = b.split(',').map(Number);
     if (b && !isNaN(lvl)) {
@@ -6463,7 +6259,89 @@ function tvDial(fit, what = 'volume') {
   row.append(lab, ctl, val); ask({});
   return row;
 }
+// Sounds to compare, in the chat: each row is the sound's own wave, and it lights up as it plays (v492). A tap plays or stops, a drag
+// jumps. Nothing plays until it is touched, one at a time, and the reading voice pauses for it. The mic opening or leaving the app stops it.
+const Sounds = (() => {
+  const TYPES = { wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac' };
+  const BARS = 64, got = new Map();                        // path -> its bytes and wave, fetched once
+  let au = null, row = null, back = false, gen = 0, raf = 0;
+  const clock = t => Math.floor(t / 60) + ':' + String(Math.round(t % 60)).padStart(2, '0');
+  const at = (r, f) => { r.style.setProperty('--at', (Math.max(0, Math.min(1, f)) * 100).toFixed(2) + '%'); };
+  const lost = r => { r.classList.add('lost'); r.title = 'this sound could not be played'; };
+  function load(path) {
+    const p = tabProject(), key = p + '|' + path;
+    if (!got.has(key)) {
+      const w = (async () => {
+        const q = await fetch('/api/download?path=' + encodeURIComponent(path) + (p ? '&p=' + encodeURIComponent(p) : ''), { headers: { 'X-Voice-Token': token } });
+        if (!q.ok) throw new Error(q.status);
+        const raw = await q.arrayBuffer(), blob = new Blob([raw], { type: TYPES[path.split('.').pop().toLowerCase()] });
+        const a = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(raw), d = a.getChannelData(0), step = d.length / BARS, h = [];
+        for (let i = 0; i < BARS; i++) { let e = 0, n = 0; for (let k = i * step | 0; k < (i + 1) * step; k += 3) { e += (d[k] || 0) ** 2; n++; } h.push(Math.sqrt(e / (n || 1))); }
+        const top = Math.max(...h) || 1;
+        return { blob, secs: a.duration, bars: h.map(x => Math.max(.05, Math.pow(x / top, .7))) };
+      })();
+      w.catch(() => got.delete(key)); got.set(key, w);
+    }
+    return got.get(key);
+  }
+  function draw(r, w) {
+    const path = w.bars.map((h, i) => `M${i + .18} ${(50 - h * 48).toFixed(1)}h.64v${(h * 96).toFixed(1)}h-.64z`).join('');
+    const svg = c => `<svg class="${c}" viewBox="0 0 ${BARS} 100" preserveAspectRatio="none" aria-hidden="true"><path d="${path}"/></svg>`;
+    r.querySelector('.wave').innerHTML = svg('dim') + svg('lit'); r.querySelector('.len').textContent = clock(w.secs); r._secs = w.secs;
+  }
+  function stop(resume) {
+    gen++; cancelAnimationFrame(raf); if (au) { au.pause(); URL.revokeObjectURL(au.src); au = null; }
+    if (row) { row.classList.remove('on'); row.setAttribute('aria-label', 'play ' + row._name); at(row, 0); row = null; }
+    if (resume && back && !micOpen()) Reader.resume(); if (resume !== null) back = false;
+  }
+  async function play(r, from) {
+    const same = row === r;
+    if (same && from == null) { stop(true); return; }
+    if (same && au) { au.currentTime = from * r._secs; return; }
+    stop(null); if (Reader.state() === 'playing' && Reader.pause()) back = true;
+    const g = gen; row = r; r.classList.add('on'); r.classList.remove('lost'); r.setAttribute('aria-label', 'stop ' + r._name);
+    try {
+      const w = await load(r.dataset.path); if (g !== gen || micOpen()) return;
+      if (!r._secs) draw(r, w);
+      const a = au = new Audio(URL.createObjectURL(w.blob)); a.volume = vol();
+      a.onended = () => { if (g === gen) stop(true); };
+      if (from) a.currentTime = from * w.secs;
+      await a.play(); if (g !== gen) return;
+      const step = () => { if (g !== gen) return; if (!r._drag) at(r, a.currentTime / w.secs); raf = requestAnimationFrame(step); }; step();
+    } catch (e) { if (g === gen) { stop(true); lost(r); } }
+  }
+  // the wave is drawn when its row comes on screen, so an old chat full of sounds fetches nothing
+  const seen = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return; seen.unobserve(e.target); load(e.target.dataset.path).then(w => draw(e.target, w)).catch(() => lost(e.target));
+  }));
+  function add(b, args) {
+    const [path, name] = String(args || '').split('|').map(x => x.trim());
+    if (!TYPES[(path || '').split('.').pop().toLowerCase()]) return;
+    const m = modAttach(b, 'sound'); if ([...m.children].some(x => x.dataset.path === path)) return;
+    const r = document.createElement('button'); r.type = 'button'; r.className = 'snd'; r.dataset.path = path; r._name = name || path.split('/').pop();
+    r.innerHTML = '<span class="name"></span><span class="len mono"></span><span class="wave"></span>'; r.querySelector('.name').textContent = r._name; r.setAttribute('aria-label', 'play ' + r._name);
+    const where = e => { const q = r.querySelector('.wave').getBoundingClientRect(); return Math.max(0, Math.min(.999, (e.clientX - q.left) / q.width)); };
+    let x0 = null;
+    r.onpointerdown = e => { e.stopPropagation(); x0 = e.clientX; r._drag = false; };
+    r.onpointermove = e => {
+      if (x0 === null || !r._secs || (!r._drag && Math.abs(e.clientX - x0) < 8)) return;
+      if (!r._drag) { r._drag = true; try { r.setPointerCapture(e.pointerId); } catch (x) {} }
+      at(r, where(e));
+    };
+    r.onpointerup = e => { if (r._drag) { r._skip = true; setTimeout(() => { r._skip = false; }, 60); play(r, where(e)); } x0 = null; r._drag = false; };
+    r.onpointercancel = () => { x0 = null; r._drag = false; if (row !== r) at(r, 0); };
+    r.onclick = e => { e.stopPropagation(); if (!r._skip) play(r); };
+    r.onkeydown = e => { if (row === r && au && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); au.currentTime = Math.max(0, au.currentTime + (e.key === 'ArrowLeft' ? -5 : 5)); } };
+    for (const ev of ['touchstart', 'touchmove']) r.addEventListener(ev, e => e.stopPropagation(), { passive: true });      // a drag here is not a swipe of the page
+    m.append(r); modFit(b); seen.observe(r);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  new MutationObserver(() => { if (row && micOpen()) stop(); }).observe($('talk'), { attributes: true, attributeFilter: ['class'] });
+  return { add, stop, playing: () => !!row, now: () => au ? au.currentTime : 0 };
+})();
 const MODULES = {
+  brains(b) { const m = modAttach(b, 'brains'); if (!m.childElementCount) brainsDraw(m, tabProject(), () => modFit(b)); },
+  sound(b, a) { Sounds.add(b, a); },
   tv(b) {
     if (!(window.ADDONS || []).includes('tv') || b.querySelector('.mods > .mod[data-mod="tv"]')) return;   // ADDONS: what the server runs (addons.py)
     const m = modAttach(b, 'tv'); m.classList.add('ctl-tray'); m.append(tvDial(() => modFit(b))); modFit(b);

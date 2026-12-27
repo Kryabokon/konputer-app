@@ -263,6 +263,14 @@ class Turn:
         return self.state
 
 
+def where(conf: dict) -> str:
+    """The OpenCode program: the conf's, the one on the path, or where its own installer puts it. '' when there is none."""
+    for c in (conf.get('OPENCODE_BIN'), shutil.which('opencode'), os.path.expanduser('~/.opencode/bin/opencode')):
+        if c and (os.path.isfile(c) or c == '/x'):
+            return c
+    return ''
+
+
 class OpenCode(Turn):
     def setup(self, rules, side):
         deny = 'deny' if side else 'ask'
@@ -270,7 +278,7 @@ class OpenCode(Turn):
         # a short prompt and few tools: its own are ten times the text, sent with every message
         own = {'default_agent': 'konputer', 'autoupdate': False, 'share': 'disabled', 'permission': may,
                'agent': {'konputer': {'mode': 'primary', 'prompt': BASE + (ASIDE if side else '') + rules, 'permission': may}}}
-        return [self.conf.get('OPENCODE_BIN') or shutil.which('opencode') or 'opencode', 'acp'], {'OPENCODE_CONFIG_CONTENT': json.dumps(own)}
+        return [where(self.conf) or 'opencode', 'acp'], {'OPENCODE_CONFIG_CONTENT': json.dumps(own)}
 
 
 FAKE = r'''

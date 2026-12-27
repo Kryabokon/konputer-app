@@ -142,7 +142,7 @@ body {
   height: 100dvh; overflow: hidden; display: flex; flex-direction: column;
   padding: 10px 12px calc(28px + var(--safe-b));   /* 28px: clear of the swipe-to-switch-apps gesture (s24) */
   text-shadow: var(--glow);
-  text-transform: none;
+  text-transform: none; -webkit-tap-highlight-color: transparent;      /* no blue flash of the phone's own; what is touched lights up by itself */
 }
 button, input, select { font: inherit; color: inherit; text-shadow: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; border-radius: 0; }
@@ -164,7 +164,7 @@ body:has(#scrim:not([hidden]), .drop:not([hidden]), .fwin) .crt { clip-path: non
 @keyframes flicker { 0%,97%,100% { opacity: 0; } 98% { opacity: 1; } }
 
 /* ---- header: [ KONPUTER ] ------------------------------------------------- */
-header { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line-2); padding-bottom: 6px; }
+header { display: flex; align-items: center; gap: 8px; }
 header .title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 h1 { font-size: var(--fs-3); font-weight: 600; letter-spacing: .18em; text-transform: uppercase; display: inline; }
 #projBtn { border: 0; background: none; color: inherit; text-align: left; padding: 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -513,8 +513,6 @@ input[type=range] { accent-color: var(--ph); width: 100%; }
 .mod[data-mod="takeback"] { padding: 6px 12px; --mod-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='square'%3E%3Cpath d='M9 6L4 11l5 5M4 11h11a5 5 0 0 1 0 10h-3'/%3E%3C/svg%3E"); }
 .mod[data-mod="takeback"] > .grace-cells { height: 6px; min-width: 0; gap: 2px; }
 @keyframes grace-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-:is(#log, .pastlog) > .sd.ack-line { padding: 2px 4px; font-size: var(--fs-0); color: var(--fg-soft); background: none; border: 0; min-width: 0; }
-:is(#log, .pastlog) > .sd.ack-line.undo-line { align-self: flex-end; color: var(--fg-dim); }
 :is(#log, .pastlog) > .sd.act-mark { align-self: flex-end; padding: 2px 4px; font-size: var(--fs-0); color: var(--fg-dim);
   background: none; border: 0; min-width: 0; }
 #cmdBtn { color: var(--fg); }
@@ -597,7 +595,7 @@ body[data-crt="eink"][data-power="off"] :is(#log, .pastlog)::after { animation: 
 .composer.drafting textarea#text { grid-column: 1 / -1; grid-row: 2; justify-self: end; width: 92%; padding: 10px 12px;
   background: var(--surface-2); max-height: 38dvh; }
 .composer.drafting #wrapBtn, .composer.drafting #clip, .composer.drafting #send { grid-row: 3; }
-.composer.drafting #send { grid-column: 4; }
+.composer.drafting #send { grid-column: 3 / -1; width: 100%; }      /* the whole rest of the row (v509) */
 .composer.drafting #talk { grid-row: 4; }
 /* wrap-up, beside the paperclip: tapping it only opens the confirm strip, never wraps at once.
    .suggest = it is time (context is heavy, or Claude said the work reached a stopping point):
@@ -742,11 +740,6 @@ body[data-crt="eink"] :is(.persona, .row, .ctl-tray) input[type=range]::-moz-ran
 .term-kbd button.k-bal { flex-grow: 1.5; }
 .term-kbd .k-half { flex: .5 1 0; }
 /* three words over the keys, the likeliest in the middle; folded while there are none (the human, session 33) */
-.term-kbd .k-sug { display: none; }
-.term-kbd.has-sug .k-sug { display: flex; height: 34px; }     /* the whole width: the middle word stands under the grip */
-.term-kbd .k-sug button { height: 34px; border: 0; background: none; color: var(--fg-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.term-kbd .k-sug button:nth-child(2) { color: var(--ph); border: solid var(--line-2); border-width: 0 1px; }
-.term-kbd .k-sug button:is(:active, .down):not(:disabled) { background: var(--ph); color: var(--bg); }
 /* easy to read and to hit (the human, session 33): large letters, faint frames, and the other sign of a held key in its corner */
 .term-kbd .kr button { border-color: var(--line); font-size: var(--fs-3); position: relative; }
 .term-kbd .kr button.k-mod { font-size: var(--fs-2); letter-spacing: 0; color: var(--fg); }
@@ -947,12 +940,9 @@ body[data-crt="eink"] :is(.atime, #actTime) .wp-seg rect { filter: none; }
 /* the step under what it says it is doing, and the files the turn changed (session 33) */
 .atok { font-size: var(--fs-0); color: var(--fg-soft); font-variant-numeric: tabular-nums; }
 #turnFiles { flex: none; }
-#agentList:has(.acard:not([data-kind="main"], .aquiet)) + #turnFiles { border-top: 1px solid var(--line); }
-#agentPanel:has(#turnFiles:not([hidden])) .aquiet { display: none; }      /* nothing runs: just the beat and the map */
 #turnFiles[hidden] { display: none; }
-#turnFiles { touch-action: pan-y; -webkit-user-select: none; user-select: none; }      /* selected text would be dragged instead of the history */
+:is(#turnFiles, #turnBeat) { touch-action: pan-y; -webkit-user-select: none; user-select: none; }      /* selected text would be dragged instead of the history */
 #turnFiles .tf-diff { -webkit-user-select: text; user-select: text; }
-.tf-head { display: flex; gap: 10px; align-items: baseline; padding: 9px 12px 5px; font-size: var(--fs-0); color: var(--fg-soft); }
 .tf-why { margin: 0 12px 9px; padding: 1px 0 1px 9px; border-left: 2px solid var(--ph); font-size: var(--fs-0); line-height: 1.45; color: var(--fg-soft); overflow-wrap: anywhere; }
 .tf-what { color: var(--fg); }
 .tf-beat { display: block; cursor: pointer; width: calc(100% - 24px); height: 56px; margin: 4px 12px 7px; color: var(--ph); }
@@ -961,7 +951,6 @@ body[data-crt="eink"] :is(.atime, #actTime) .wp-seg rect { filter: none; }
 .tf-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 0 12px 10px; font-size: var(--fs-0); color: var(--fg-soft); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
 .tf-legend i { display: inline-block; width: 6px; height: 6px; margin-right: 5px; vertical-align: 1px; }
 body[data-crt="eink"] .tf-legend i { display: none; }            /* no colours there to explain */
-.tf-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tf-c { flex: none; font-size: var(--fs-0); color: var(--fg-soft); font-variant-numeric: tabular-nums; }
 /* the map: a block is a changed file, as big as its change, bright where Claude is now */
 .tm { position: relative; margin: 0 10px 8px; }
@@ -973,18 +962,6 @@ body[data-crt="eink"] .tf-legend i { display: none; }            /* no colours t
 .tm-b[data-now] { background: var(--ph); color: var(--bg); text-shadow: none; box-shadow: var(--glow); }
 .tm-b[data-now] .tm-c { color: var(--bg); }
 .tf-when { margin: -3px 12px 4px; font-size: var(--fs-0); color: var(--fg-soft); font-variant-numeric: tabular-nums; }
-.tm-time { display: flex; justify-content: center; align-items: center; height: 34px; margin-top: -4px; position: relative; }
-.tm-dots { display: flex; gap: 4px; }
-/* the arrow stands after the newest dot without moving the row */
-.tm-end { position: absolute; left: calc(50% + 92px); top: -5px; width: 48px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--ph); }
-/* and one step back before the oldest dot */
-.tm-back { position: absolute; right: calc(50% + 92px); top: -5px; width: 48px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--ph); cursor: pointer; }
-.tm-end { cursor: pointer; }
-:is(.tm-end, .tm-back) svg { width: 18px; height: 18px; }
-:is(.tm-end, .tm-back):active { background: var(--surface-2); }
-.tm-dots i { width: 4px; height: 4px; background: var(--line-2); position: relative; cursor: pointer; }
-.tm-dots i::after { content: ""; position: absolute; inset: -14px -2px; }      /* room to hit it */
-.tm-dots i.on { background: var(--ph); }
 .tf-b { display: flex; gap: 10px; align-items: baseline; width: 100%; min-height: 42px; padding: 11px 12px; box-sizing: border-box; border: 0; border-top: 1px dotted var(--line); background: none; color: var(--fg); text-align: left; }
 .tf-b:active, .tf-b[aria-expanded="true"] { background: var(--surface-2); }
 .tf-n { flex: 1; min-width: 0; font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -996,7 +973,7 @@ body[data-crt="eink"] .tf-legend i { display: none; }            /* no colours t
 .tf-diff .del { color: var(--fg-dim); text-decoration: line-through; }
 .tf-diff .at { color: var(--fg-dim); border-top: 1px dotted var(--line); margin-top: 6px; padding: 5px 0 1px; text-indent: 0; }
 .abody { padding: 4px 12px 10px 48px; max-height: 34dvh; overflow-y: auto; }
-:is(#agentList, #agentDone, #turnFiles) details .abody { padding-left: 24px; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) details .abody { padding-left: 24px; }
 .abody .al { border-top: 1px dotted var(--line); padding: 6px 0; color: var(--fg-soft); }
 .abody .al:first-child { border-top: 0; }
 .abody .al-say { color: var(--fg); }
@@ -1089,6 +1066,8 @@ small { font-size: var(--fs-0); }
 #sysBar[hidden] { display: none; }
 #clock { font-size: var(--fs-0); letter-spacing: .04em; font-variant-numeric: tabular-nums; }
 #batt { width: 22px; height: 12px; display: block; }
+#clock { display: inline-flex; align-items: center; gap: 3px; } #clock .wp-seg { height: 13px; width: auto; display: block; }
+#clock b { display: grid; gap: 4px; } #clock b i { display: block; width: 2px; height: 2px; background: currentColor; }
 #sysBar.low #batt { color: var(--rec); }
 /* Full screen in the APK: the page starts at the very top edge, and the header sits level with
    the camera hole, padded away from it only when the hole is near a side (app.js fitCutout). */
@@ -1175,16 +1154,18 @@ body:not([data-crt="eink"]) :is(#log, .pastlog)[data-chat="black"] * { text-shad
 body:has(#pickerPanel:not([hidden])) #termKbd:not([hidden]) { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; background: var(--bg);
   padding: 8px 12px 10px; border-top: 1px solid var(--line-2); margin: 0; }
 body:has(#pickerPanel:not([hidden])):has(#termKbd:not([hidden])) #pickerPanel { padding-bottom: 55dvh; }
-/* the draft row's mic fills the space between the paperclip and send (session 17) */
-#draftMic { display: none; }
-.composer.drafting #draftMic { display: grid; grid-row: 3; grid-column: 3; width: 100%; color: var(--ph); touch-action: none;
-  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-body:has(#talk.rec) .composer.drafting #draftMic { color: var(--rec); border-color: var(--rec); }
+/* three words between the paperclip and send, only while the keyboard is up (v511) */
+#draftWords { display: none; }
+.composer.drafting.keys #draftWords { display: flex; grid-row: 3; grid-column: 3; align-self: stretch; min-width: 0; border: 1px solid var(--line-2); background: var(--surface); touch-action: none; }
+.composer.drafting.keys #send { grid-column: 4; }
+#draftWords button { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--fg-soft); font-size: var(--fs-0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#draftWords button:nth-child(2) { color: var(--ph); border: solid var(--line-2); border-width: 0 1px; }
+#draftWords button:active:not(:disabled) { background: var(--ph); color: var(--bg); text-shadow: none; }
+body[data-notalk] #talk { display: none; }      /* talking then shows in the bar on top */
 /* the keyboard's minimize key, top right over the grip */
 .term-kbd { position: relative; }
 .term-kbd button.k-hide { position: absolute; right: 0; top: -2px; width: 44px; height: 21px; flex: none; display: grid; place-items: center;
   border: 0; color: var(--fg-soft); background: none; }      /* on the grip's own line, words or not */
-.composer.drafting #draftMic { align-self: stretch; height: auto; }
 /* the record under your message: small icons with counts */
 .turn-rec { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-0); color: var(--fg-dim); }
 .turn-rec span { display: inline-flex; align-items: center; gap: 4px; }
@@ -1316,7 +1297,7 @@ body:has(#talk.rec) .composer.drafting #draftMic { color: var(--rec); border-col
 /* ---- one panel for every menu (session 31): hangs under what opened it (app.js dropPlace sets the
    top), over the chat, one at a time. Rows are full width with a hairline between them. */
 .drop { position: fixed; left: 10px; right: 10px; z-index: 22; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
-  max-height: calc(100dvh - var(--drop-top, 60px) - 10px); background: var(--bg); border: 1px solid var(--ph);
+  max-height: calc(100dvh - var(--drop-top, 60px) - 10px); background: linear-gradient(var(--surface-2), var(--surface) 45%); border: 1px solid var(--ph);      /* one background for every menu (v501) */
   box-shadow: 0 12px 24px rgba(0,0,0,.7); -webkit-overflow-scrolling: touch; }
 .drop[hidden] { display: none; }
 body[data-crt="eink"] .drop { box-shadow: none; }
@@ -1424,20 +1405,26 @@ body[data-anim="off"] .plamp[data-busy], body[data-crt="eink"] .plamp[data-busy]
 .fgroups .dl-next { grid-column: 1 / -1; }
 .sklist .batch { display: block; padding: 0; }
 .sklist .skrow:last-child { border-bottom-color: transparent; }
-:is(#agentList, #agentDone, #turnFiles) .batch { display: flex; flex-direction: column; }
-:is(#agentList, #agentDone, #turnFiles) > .set-box { margin: 0; border-width: 0; padding: 0; background: none; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) .batch { display: flex; flex-direction: column; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) > .set-box { margin: 0; border-width: 0; padding: 0; background: none; }
 #agentDone > .set-box { border-top: 1px solid var(--line); }
-:is(#agentList, #agentDone, #turnFiles) .acard + .dl-next { border-top: 0; }
-:is(#agentList, #agentDone, #turnFiles) > .set-box > summary { padding: 0 12px; min-height: 46px; }
-:is(#agentList, #agentDone, #turnFiles) > .set-box .ahead { min-height: 44px; padding-left: 24px; }
-:is(#agentList, #agentDone, #turnFiles) > .set-box .dl-next { padding: 11px 12px 11px 24px; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) .acard + .dl-next { border-top: 0; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) > .set-box > summary { padding: 0 12px; min-height: 46px; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) > .set-box .ahead { min-height: 44px; padding-left: 24px; }
+:is(#agentList, #agentHelp, #agentDone, #turnFiles) > .set-box .dl-next { padding: 11px 12px 11px 24px; }
 /* the header's own words hold a short reply open, so the tag never spills out of the box (session 31) */
 :is(#log, .pastlog) > .comp[data-src][data-time]:not(.away)::before { content: attr(data-src) '\00a0\00a0' attr(data-time); display: block; height: 0; overflow: hidden; visibility: hidden;
   white-space: nowrap; padding-right: 30px; font-size: var(--fs-0); letter-spacing: .14em; text-transform: uppercase; }
 :is(#log, .pastlog) > .comp[data-model][data-time]:not(.away)::before { content: attr(data-model) '\00a0\00a0' attr(data-time); }
 :is(#log, .pastlog) > .comp[data-src][data-time]::after { max-width: calc(100% - 44px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmd { cursor: pointer; border-bottom: 1px dashed currentColor; overflow-wrap: anywhere; }
-.cmd.copied { background: var(--ph); color: var(--bg); text-shadow: none; }
+.cmd { cursor: pointer; border-bottom: 1px dashed currentColor; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.cmd.copied:not(.box) { background: var(--ph); color: var(--bg); text-shadow: none; }
+.cmd.box { display: block; position: relative; margin: 4px 0; padding: 9px 50px 9px 10px; min-height: 26px; border: 1px solid var(--line-2); }
+.cmd-copy { position: absolute; top: 0; right: 0; width: 44px; height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; color: var(--ph); cursor: pointer; }
+.cmd-copy svg { width: 18px; height: 18px; }
+.cmd.box.copied { border-color: var(--ph); }
+li.pick .cmd, li.pick .cmd.box { display: inline; border: 0; padding: 0; margin: 0; } li.pick .cmd-copy { display: none; }
 .link-chip.copied::before { background: var(--ph); color: var(--bg); text-shadow: none; }
 /* a run of checks: one action, several ticks (session 31) */
 .run { border-top: 1px dotted var(--line-2); }
@@ -1485,8 +1472,11 @@ body:is([data-anim="off"], [data-crt="eink"]) #actStrip[data-off] > * { visibili
 
 #actTime { flex: none; color: var(--fg-dim); }
 #actTime:empty { display: none; }
-#actStrip[data-s="busy"] #actTime { display: flex; align-items: flex-end; justify-content: flex-end; min-width: 28px; color: var(--ph); }
+:is(#actStrip[data-s="busy"], #actStrip[data-s="rec"]) #actTime { display: flex; align-items: flex-end; justify-content: flex-end; min-width: 28px; color: var(--ph); }
 #actTime .wp-seg { height: 18px; width: auto; }
+/* side by side from the bottom up: two on top of each other would read as a colon */
+:is(#actTime, .nclock) .mins { display: flex; align-items: flex-end; gap: 3px; margin-right: 6px; height: 18px; } :is(#actTime, .nclock) .mins i { display: block; width: 4px; height: 4px; background: currentColor; }
+:is(#actTime, .nclock) .mins .ten { height: 18px; } :is(#actTime, .nclock) .mins b { display: grid; grid-template-columns: repeat(var(--n), 4px); gap: 3px; transform: scaleY(-1); }
 #actTime .wp-seg rect { filter: drop-shadow(0 0 2px currentColor); }
 @media (max-width: 600px) {                       /* a phone: no room for the step; the panel under a tap has it */
   #actStrip { margin: 0; gap: 4px; padding-right: 7px; }
@@ -1499,7 +1489,8 @@ body[data-crt="eink"] #stopBtn::before { box-shadow: none; }
 /* the project name in a box like its neighbours, so the header is one row (the human, session 31) */
 header #projBtn { flex-wrap: nowrap; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--line-2); background: var(--surface); }
 header #projBtn h1 { letter-spacing: .08em; margin: 0; line-height: 1; }
-header #projBtn .caret.dot { margin: 0; align-self: center; }
+header #projBtn .caret.dot { width: 4.25px; height: 4.25px; min-width: 0; min-height: 0; margin: 0 0 0 -3px; align-self: center; position: relative; top: calc(var(--fs-3) * .3 - 3.4px); }      /* a full stop, on the line the name stands on */
+header, #sysBar { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 header #projBtn[aria-expanded="true"] { border-color: var(--ph); }
 @media (max-width: 600px) { header { gap: 6px; } header #projBtn { padding: 0 6px; gap: 5px; } }
 body[data-crt="eink"] header #projBtn { border-color: #000; }
@@ -1528,3 +1519,66 @@ body[data-crt="eink"] header #projBtn { border-color: #000; }
 /* an address to type has to be readable whole, and copyable */
 .row.addr { flex-wrap: wrap; }
 .row.addr .kv { max-width: 100%; margin-left: auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#placePick button[aria-pressed="true"] { background: var(--ph); color: var(--bg); text-shadow: none; }
+/* konputer, the root (v488): first, its own icon, and a double line between it and the projects that live in it */
+#pickSessions .pick-proj[data-root="1"] { border-bottom: 3px double var(--ph); }
+#pickSessions .pick-proj[data-root="1"] .pname { font-weight: 700; }
+#pickSessions .root-mark { grid-column: 5; grid-row: 1 / span 2; align-self: center; display: grid; place-items: center; width: 46px; height: 46px; color: var(--ph); }
+.root-mark svg { width: 22px; height: 22px; }
+/* sounds in the chat (v492): each row is the sound's wave, lit up to where it plays */
+.mod[data-mod="sound"] { --mod-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='square'%3E%3Cpath d='M4 9h4l5-4v14l-5-4H4zM17 9v6'/%3E%3C/svg%3E"); display: flex !important; flex-direction: column; gap: 10px; padding: 8px; }
+.comp:has(> .mods > .mod[data-mod="sound"]) { min-width: 92%; }
+.snd { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 6px 8px 8px; border: 1px solid var(--line-2); background: none; color: var(--fg-dim); text-align: left; font-size: var(--fs-0); cursor: pointer;
+  touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.snd .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd .wave { grid-column: 1 / -1; position: relative; height: 44px; border: 0; }
+.snd .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--ph); pointer-events: none; }
+.snd .dim { opacity: .38; } .snd .lit { clip-path: inset(0 calc(100% - var(--at, 0%)) 0 0); }
+.snd.on { border-color: var(--ph); color: var(--ph); } .snd.lost { opacity: .5; } .snd.lost .name { text-decoration: line-through; }
+.snd.lost .wave { display: none; }
+/* settings on one page (v495): name, control, value; only the connection folds */
+/* and in the dials' own shape (v497) */
+.set-only { padding: 10px 12px 12px; } .sheet > .set-only { margin: 0 -10px; border-bottom: 1px solid var(--line); } .sheet-top { background: var(--surface-2); }
+.drop input[type=range] { --gaps: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), var(--surface) calc(10% - 2px) 10%); }
+.drop input[type=range][data-notch] { --gaps: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--parts) - 2px), var(--surface) calc(100% / var(--parts) - 2px) calc(100% / var(--parts))); }
+.prow[hidden], .prow.unneeded { display: none; }
+.prow .pwide { grid-column: 2 / -1; justify-self: end; }
+.set-say { margin: 0; color: var(--fg-dim); font-size: var(--fs-0); text-shadow: none; }
+#connLine.bad { color: var(--rec); }
+/* brains (v497): chips in sockets */
+.cust-t { color: var(--fg-soft); font-size: var(--fs-0); text-transform: uppercase; letter-spacing: .1em; } .cust-t:not(:first-child) { margin-top: 6px; }
+.brains { display: grid; gap: 8px; min-width: 0; }
+.brain-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.brain { flex: 0 0 66px; min-height: 72px; padding: 7px 0 5px; display: grid; justify-items: center; gap: 3px; border: 1px solid var(--line-2); background: none; color: var(--ph); font: inherit; font-size: var(--fs-0); cursor: pointer; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.brain svg { width: 38px; height: 38px; display: block; } .brain text { font: 700 11px var(--mono, monospace); }
+.brain:not(.lit) svg { opacity: .5; } .brain.lit { border-color: var(--ph); } .brain span { color: var(--fg-dim); } .brain.lit span { color: var(--ph); }
+.brain.hole { border-style: dashed; }
+.brain[aria-expanded="true"] { box-shadow: inset 0 -3px 0 var(--ph); }
+.brain-small { display: grid; gap: 6px; } .brain-small:empty { display: none; }
+.brain.half { flex: 0 1 auto; min-height: 44px; padding: 4px 9px 4px 6px; display: flex; align-items: center; gap: 6px; } .brain.half svg { width: 24px; height: 24px; }
+.brain-more .seg.wrap { max-width: 100%; justify-self: start; justify-content: flex-start; }
+.brain-more { display: grid; gap: 8px; min-width: 0; } .brain-more:empty { display: none; } .brain-add { display: grid; gap: 5px; min-width: 0; } .brain-add b { color: var(--ph); font-weight: 400; }
+.mod[data-mod="brains"] { --mod-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4'%3E%3Cpath d='M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'/%3E%3C/svg%3E"); }
+.comp:has(> .mods > .mod[data-mod="brains"]) { min-width: 92%; }
+.pick-hint { padding: 8px 12px; color: var(--fg-dim); font-size: var(--fs-0); }
+/* the activity panel in blocks (v501): a band with the name and the count opens each */
+.sec, #agentDone > .set-box > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; padding: 0 12px; box-sizing: border-box; background: color-mix(in srgb, var(--ph) 15%, var(--bg)); border-top: 1px solid var(--line-2); color: var(--fg-soft); font-size: var(--fs-0); text-transform: uppercase; letter-spacing: .1em; }
+#agentList > .sec { border-top: 0; } .sec-n { color: var(--ph); font-variant-numeric: tabular-nums; }
+#agentDone > .set-box { border-top: 0; } #turnFiles .tm { margin: 9px 10px 11px; } .tf-when { margin: 8px 12px 0; overflow-wrap: anywhere; }
+#agentList .awhat { font-size: var(--fs-2); } .nclock { flex: none; display: flex; align-items: flex-end; color: var(--ph); } .nclock .wp-seg { height: 26px; width: auto; } .nclock .wp-seg rect { filter: drop-shadow(0 0 2px currentColor); }
+#actUse .sl-grid { padding: 10px 12px 12px; gap: 7px; } #actUse .sl-row { grid-template-columns: 8ch minmax(0, 1fr) 5ch; }
+.drop > .set-box { background: none; }
+#pickerPanel.only > :not(#pickSessions), #pickerPanel.only #pickSessions > :not(.proj-cust, .proj-warn) { display: none !important; } #pickerPanel.only .proj-cust { border-bottom: 0; }
+.flip { display: inline-flex; padding: 0; border: 1px solid var(--line-2); background: none; font-size: var(--fs-0); text-transform: uppercase; letter-spacing: .06em; color: var(--fg-dim); }
+.flip span { padding: 4px 10px; } .flip .on { background: var(--ph); color: var(--bg); text-shadow: none; }
+.sec.fold { cursor: pointer; } .sec.fold > span:first-child::before { content: '\25B8'; color: var(--ph); display: inline-block; width: 2ch; } .sec.fold[aria-expanded="true"] > span:first-child::before { content: '\25BE'; }
+#actUse .sl-grid { cursor: pointer; }
+/* the bar as the way back in time, while the activity panel hangs under it (v503). Talking takes the bar back */
+#stripTime { position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: none; }
+#actStrip:is([data-s="rec"], [data-s="note"]) #stripTime { display: none; }
+#actStrip[data-time]:not([data-s="rec"], [data-s="note"]) > :not(#botBtn, #stripTime) { visibility: hidden; }
+#actStrip[data-time]::after { display: none; }
+#stripTime button { pointer-events: auto; flex: 0 0 44px; min-height: 0; padding: 0; border: 0; background: none; color: var(--ph); display: grid; place-items: center; }
+#stripTime button:disabled { opacity: .25; } #stripTime button:active { background: var(--surface-2); } #stripTime svg { width: 16px; height: 16px; }
+.st-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; } .st-at { font-size: var(--fs-0); line-height: 1; color: var(--ph); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.st-dots { display: flex; justify-content: center; gap: 2px; max-width: 100%; height: 4px; } .st-dots:empty { display: none; } .st-dots i { flex: 0 1 4px; min-width: 1px; width: 4px; height: 4px; background: var(--line-2); } .st-dots i.on { flex-shrink: 0; background: var(--ph); box-shadow: 0 0 4px var(--ph); }

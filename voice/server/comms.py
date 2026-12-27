@@ -56,13 +56,8 @@ import addons  # noqa: E402
 import engines  # noqa: E402
 try:
     import sttstream  # noqa: E402  (needs numpy: the venv has it with faster-whisper)
-    try:
-        import smartturn  # noqa: E402  (end of turn: onnxruntime + the faster-whisper feature extractor)
-    except Exception:
-        smartturn = None
 except ImportError:
     sttstream = None
-    smartturn = None
 
 # ---- one-time pairing links -------------------------------------------------------------
 # A pairing QR used to carry the token itself, so every QR that reached a screen, a chat log or
@@ -70,7 +65,7 @@ except ImportError:
 # redirect into the web app) exactly once per nonce, within PAIR_TTL seconds, and the token
 # never appears in anything printed. Nonces live in memory only — a restart voids them, which
 # is the right failure mode for a secret-bearing link.
-PAIR_TTL = 300
+PAIR_TTL = 1800                 # half an hour: a phone may have to install the app first
 PAIR_MAX = 5
 PAIR = {}                      # nonce -> {'kind': 'apk'|'web', 'exp': monotonic deadline}
 PAIR_LOCK = threading.Lock()
@@ -292,6 +287,7 @@ DEFAULTS = {
     'COMMS_TOKEN': '',
     'PROJECT_DIR': str(paths.HOME_PROJECT),
     'TMUX_CONF': str(paths.PROJECTS),
+    'VOICE_CMD': '',                         # your own voice: text on stdin, a 16-bit mono WAV on stdout
     'STT_MODEL': 'base.en',
     'STT_LANG': 'en',                        # what Whisper listens for; auto = let it decide (needs a model without .en)
     'TURN_TIMEOUT': '90',
@@ -953,7 +949,13 @@ def persona_verb(text: str):
     return head + persona_summary(p)
 
 
-def parse_opts(header: str, body=None) -> dict:
+def detail_length() -> str:
+    """How long an answer may be, from the Detail dial (v496: Length was a setting of its own). A TV still sends its own."""
+    v = get_persona().get('detail', PERSONA_DEFAULTS['detail'])
+    return 'one' if v < 34 else 'full' if v >= 67 else 'brief'
+
+
+def parse_opts(header: str, body=None, length: str = DEFAULT_VERBOSITY) -> dict:
     """Per-turn options: the X-Voice-Opts header (JSON), else fields of a JSON body.
 
     Always returns a dict with a valid 'verbosity'; unknown keys from the header ride along
@@ -970,7 +972,7 @@ def parse_opts(header: str, body=None) -> dict:
     if 'verbosity' not in opts and isinstance(body, dict) and body.get('verbosity'):
         opts['verbosity'] = body['verbosity']
     v = str(opts.get('verbosity') or '').strip().lower()
-    opts['verbosity'] = v if v in SPOKEN_RULES_BY else DEFAULT_VERBOSITY
+    opts['verbosity'] = v if v in SPOKEN_RULES_BY else length
     return opts
 
 
@@ -2631,6 +2633,54 @@ def local_try(prompt: str, emit, **kw):
     return 'answered' if ok else 'down'
 
 
+# The second, smaller brain (v498): who takes quick chat and lookups in local first and relay. The local model unless another was picked.
+HELPER_FILE = STATE_DIR / 'helper'
+
+
+def helper_name() -> str:
+    f = scoped(HELPER_FILE)
+    b = f.read_text().strip() if f.is_file() else ''
+    return b if b in BRAINS and b != 'local' and brain_have(b) else 'local'
+
+
+def helper_model(b: str) -> str:
+    """What signs its answers."""
+    return local_model() if b == 'local' else cloud_model_for(b) if b in cloud.PROVIDERS else BRAINS[b]
+
+
+def helper_try(b: str, prompt: str, emit, context: str = '', first_byte_timeout: float = 55, system: str = None, label: str = 'answering') -> str:
+    """local_try on whichever brain helps: 'answered', 'pass' or 'down'."""
+    if b == 'local' or b in cloud.PROVIDERS:
+        return local_try(prompt, emit, context=context, first_byte_timeout=first_byte_timeout, system=system, label=label,
+                         **({} if b == 'local' else {'model': cloud_model_for(b)}))
+    rules = (system or LOCAL_SYS + LOCAL_PROJECT.format(project_name()) + '\n\n' + persona_text()) + ' ' + SIDE_RULES
+    asked = (f'Recent conversation:\n{context}\n\n' if context else '') + prompt
+    words, whole = [], ''
+    try:                                      # a program of its own: one run beside the chat, on Claude's lightest model
+        turn = engines.ENGINES[b](CONF, CONF['PROJECT_DIR'], asked, rules, side=True, thread=CtxThread, **({'model': 'haiku'} if b == 'claude' else {}))
+        for kind, *ev in turn.events(int(first_byte_timeout)):
+            if kind == 'words':
+                words.append(ev[0])
+            elif kind == 'result':
+                whole = ev[0]
+            elif kind == 'ask':
+                ev[0].answer('reject')
+            elif kind == 'late':
+                turn.proc.terminate()
+                return 'down'
+        if turn.finish()[0] != 'ok':
+            return 'down'
+    except (OSError, subprocess.SubprocessError):
+        return 'down'
+    text = (''.join(words) or whole or '').strip()
+    if not text:
+        return 'down'
+    if _GAVE_UP.search(text.replace('\u2019', "'")) or claims(text):
+        return 'pass'
+    emit(speakable(re.sub(r'\s*\bPASS\b[.!]?', '', text)))
+    return 'answered'
+
+
 _FACT_LIMIT = re.compile(r'\b(?:limits?|quota|usage)\b')
 _FACT_LIMIT_ASK = re.compile(r'\b(?:reset|resets|left|used|how much|how close|when|what(?:s| is| are)?)\b')
 
@@ -2772,37 +2822,6 @@ def dial_route(text: str) -> str:
     even that to Claude; higher lets longer small talk stay."""
     p = get_persona().get('local', 50)
     return 'local' if p > 0 and is_chat(text, max(8, round(p * 0.18))) else 'claude'
-
-
-# ---- echo: the phone hearing its own voice ---------------------------------------------
-# A voice interrupt fires when the mic hears speech over the reading; on some phones that is the
-# reading itself, which the canceller misses. Whisper then hears a garbled copy of the reply
-# ("Your desktop won't be a" for "Your desktop won't ding"). It counts as echo when most of what
-# was heard appears in order in what was being read, with three words in a row matching.
-def _words(t: str) -> list:
-    return re.findall(r"[a-z0-9]+", (t or '').lower().replace("'", '').replace('\u2019', ''))
-
-
-def is_echo(heard: str, reading: str) -> bool:
-    h, r = _words(heard), _words(reading)
-    if len(h) < 3 or not r:
-        return False
-    # longest common subsequence of heard within reading, and the longest run of words in a row
-    prev = [0] * (len(r) + 1)
-    run_prev = [0] * (len(r) + 1)
-    best_run = 0
-    for i in range(1, len(h) + 1):
-        cur = [0] * (len(r) + 1)
-        run = [0] * (len(r) + 1)
-        for j in range(1, len(r) + 1):
-            if h[i - 1] == r[j - 1]:
-                cur[j] = prev[j - 1] + 1
-                run[j] = run_prev[j - 1] + 1
-                best_run = max(best_run, run[j])
-            else:
-                cur[j] = max(prev[j], cur[j - 1])
-        prev, run_prev = cur, run
-    return best_run >= 3 and prev[-1] / len(h) >= 0.6
 
 
 def commands_text() -> str:
@@ -3645,46 +3664,6 @@ _SEARCH = re.compile(rf"^(?:computer,? )?(?:search|look) (?:through |in )?{_LOGS
                      rf"|^(?:computer,? )?(?:search for|find|look for|look up) (.+?) in {_LOGS}[.?!]*$", re.I)
 
 
-# "hide the meters" / "show the clock": the phone's Show switches, by voice. The ids match
-# UI_PARTS in voice/app/settings.js; the gear is never hidden, it is the way back in.
-HIDE_PARTS = {
-    'clock': ('clock', 'battery', 'time', 'clock and battery', 'battery meter', 'battery icon', 'clock and battery meter'),
-    'status': ('status', 'status mark', 'status dot', 'dot'),
-    'project': ('project', 'project name', 'chat name', 'title', 'name'),
-    'speaker': ('speaker', 'mute', 'mute button', 'sound button', 'volume button'),
-    'meters': ('meters', 'meter', 'bars', 'usage', 'usage bars', 'context bar', 'statusline'),
-    'activity': ('activity', 'activity bar', 'robots', 'robot', 'activity line'),
-    'tags': ('tags', 'reply tags', 'labels', 'names on replies'),
-    'trails': ('trails', 'trail', 'handover', 'handover trails', 'handovers'),
-    'thinking': ('thinking', 'thinking box', 'dots'),
-    'caption': ('caption', 'captions', 'mic level', 'live words'),
-    'power': ('power', 'power button', 'shut down button', 'shutdown button'),
-    'clip': ('clip', 'paperclip', 'paper clip', 'attach', 'attach button'),
-    'text': ('text', 'text box', 'textbox', 'keyboard box', 'send button', 'typing box'),
-    'talk': ('talk', 'talk button', 'mic button', 'hold button'),
-    'all': ('all', 'everything', 'all of it', 'the whole thing', 'every part'),
-}
-# "Ida"/"Hyde" is how speech-to-text has heard "hide the" (session 12)
-_HIDE = re.compile(r"^(?:computer,? )?(?:please )?(hide|hyde|ida|show|unhide|bring back|turn off|turn on)(?: me)? (?:the |my |a )?(.+?)(?: please)?[.!]*$", re.I)
-
-
-def hide_verb(transcript: str):
-    """-> (part id, shown?) for "hide the meters", "show everything"; None otherwise."""
-    m = _HIDE.match(transcript.strip())
-    if not m:
-        return None
-    what = re.sub(r'\s+', ' ', m.group(2).lower()).strip()
-    on = m.group(1).lower() in ('show', 'unhide', 'bring back', 'turn on')
-    find = lambda w: next((pid for pid, names in HIDE_PARTS.items() if w in names), None)
-    if find(what):
-        return find(what), on
-    # several at once: "the clock and the meters", "clip, text and talk"
-    ids = [find(re.sub(r'^(?:the|my|a) ', '', w.strip())) for w in re.split(r',|\band\b', what) if w.strip()]
-    if ids and all(ids):
-        return ' '.join(dict.fromkeys(ids)), on
-    return None
-
-
 SHADOW_FILE = STATE_DIR / 'picker-shadow.jsonl'
 _SHADOW_LOCK = threading.Lock()
 
@@ -3901,7 +3880,7 @@ def turn_report(path: str = '') -> dict:
     """The activity panel: what Claude is doing in one sentence of its own, the step, and the files the
     turn (or the last one) changed. With a path: that file's change."""
     sid, project = effective_sid(), str(CONF['PROJECT_DIR'])
-    a = desk.activity(status.session_paths(CONF, sid)[0], project) if sid and desk is not None else {'acts': [], 'since': '', 'said': ''}
+    a = desk.activity(status.session_paths(CONF, sid)[0], project) if sid and desk is not None else {'acts': [], 'beats': [], 'since': '', 'said': ''}
     if path:
         return touch.change(project, a['acts'], _epoch(a['since']), path)
     # one sentence, the last of its first paragraph: what it found comes before what it does now
@@ -3912,7 +3891,7 @@ def turn_report(path: str = '') -> dict:
         for f in (status.session_paths(CONF, sid)[1] / 'subagents').glob('agent-*.jsonl'):
             if _mtime(f) >= since:
                 spent += sum(n for t, n in touch.helper(f)['spent'] if t >= since)
-    return {'said': said[:200], 'tokens': int(spent), 'tasks': touch.tasks(a['acts']), 'since': int(since or 0), 'step': a['acts'][-1]['t'] if a['acts'] else '',
+    return {'said': said[:200], 'tokens': int(spent), 'tasks': touch.tasks(a['beats']), 'since': int(since or 0), 'step': a['acts'][-1]['t'] if a['acts'] else '',
             'now': a['acts'][-1]['files'] if a['acts'] else [], 'past': touch.views(project),
             'changed': touch.changed(project, a['acts'], _epoch(a['since']))}
 
@@ -3923,7 +3902,7 @@ def turn_why(k: int, i: int) -> dict:
     if k:
         logs = status.session_paths(CONF, 'x')[0].parent
         return touch.why(str(CONF['PROJECT_DIR']), k, i, logs, STATE_DIR / 'steps' / (logs.name + '.json'))
-    acts = desk.activity(status.session_paths(CONF, sid)[0])['acts'] if sid and desk is not None else []
+    acts = desk.activity(status.session_paths(CONF, sid)[0])['beats'] if sid and desk is not None else []
     return touch.task(acts, i)
 
 
@@ -3945,7 +3924,7 @@ def last_beat(path) -> list:
         return []
     key = (str(path), st.st_mtime, st.st_size)
     if _over[0] != key:
-        _over = (key, touch.tasks(desk.activity(path)['acts'])[-120:])
+        _over = (key, touch.tasks(desk.activity(path)['beats'])[-120:])
     return _over[1]
 
 
@@ -4023,8 +4002,8 @@ def agents_report(limit: int = 12, steps: int = 40) -> dict:
         others = [{**touch.helper(f), 'running': on.get(f.stem.replace('agent-', ''), {}).get('running', False)} for f in files]
         others += [{'t0': now - (x['took_s'] or 0), 't1': now - x['age_s'], 'running': True, 'acts': []}
                    for x in out if x['kind'] == 'task' and x['running']]
-        beat = {'cols': touch.beat(a['acts'], [o for o in others if o['t0']], t0), 'age': int(now - t0) if t0 else None,
-                'idle': max(0, int(now - max([t0] + [x['at'] for x in a['acts'][-1:]])))}      # seconds since the last action
+        beat = {'cols': touch.beat(a['beats'], [o for o in others if o['t0']], t0), 'age': int(now - t0) if t0 else None,
+                'idle': int(now - touch.quiet_from(a['beats'], t0))}      # seconds of quiet since the last column was over; below zero while it is not
     elif desk is not None:
         last = last_beat(status.session_paths(CONF, sid)[0])
     return {'running': sum(a['running'] for a in out), 'agents': out, 'desk_busy': busy, 'beat': beat, 'last': last,
@@ -4199,29 +4178,23 @@ def local_jobs() -> list:
     return out
 
 
-# ---- voices that live on this machine (Piper) ------------------------------------------
-# Four, picked for the phone: two female, two male, one of them British. Each synthesises a
-# sentence in 0.25–1.2 s on this CPU (x4–x20 real time), so speech can start while the
-# answer streams. The page asks for a sentence at a time and plays the WAV itself.
+# ---- the voice (v489) -----------------------------------------------------------------
+# One voice, not a list (the human, 2026-12-26): your own when VOICE_CMD is set, else Kokoro's Heart, else the Piper
+# voice the installer can add. VOICE_CMD is any program that reads a sentence on stdin and writes a 16-bit mono WAV to
+# stdout. With none of them, or when one fails, the phone or browser reads with its own voice (SrvTTS in app.js).
 VOICE_DIR = paths.VOICES
-SERVER_VOICES = {   # id: (file, label, length_scale — >1 is slower and calmer)
-    'computer': ('en_US-lessac-high', 'Konputer, calm, clear (female)', 1.04),
-    'warm':     ('en_US-hfc_female-medium', 'Warm, soft (female)', 1.0),
-    'deep':     ('en_US-ryan-high', 'Deep, American (male)', 1.0),
-    'british':  ('en_GB-alan-medium', 'British (male)', 1.0),
-}
-# Kokoro (session 26): more natural than Piper, several times slower to make. (voice, label, 1.0)
+PIPER = VOICE_DIR / 'en_US-lessac-high.onnx'
 KOKORO_DIR = VOICE_DIR / 'kokoro'
-KOKORO_VOICES = {'natural': ('af_heart', 'Natural, slower to start (female)', 1.0)}
 _VOICE_CACHE, _VOICE_LOCK = {}, threading.Lock()
 
 
 def server_voices() -> list:
-    got = [{'id': k, 'label': v[1]} for k, v in SERVER_VOICES.items()
-           if (VOICE_DIR / f'{v[0]}.onnx').is_file()]
+    """The one voice this machine reads with, as a list of one, or none."""
+    if CONF.get('VOICE_CMD', '').strip():
+        return [{'id': 'own', 'label': 'Your own'}]
     if (KOKORO_DIR / 'kokoro-v1.0.onnx').is_file() and (KOKORO_DIR / 'voices-v1.0.bin').is_file():
-        got += [{'id': k, 'label': v[1]} for k, v in KOKORO_VOICES.items()]
-    return got
+        return [{'id': 'natural', 'label': 'Heart'}]
+    return [{'id': 'computer', 'label': 'Konputer'}] if PIPER.is_file() else []
 
 
 # Every sentence at the same loudness (session 26): scaling by the single highest peak left some
@@ -4268,16 +4241,21 @@ def level_wav(wav: bytes) -> bytes:
     return buf.getvalue()
 
 
-def kokoro_wav(text: str, vid: str, rate: float) -> bytes:
+def kokoro_wav(text: str, rate: float) -> bytes:
     import io
     import wave
     import numpy as np
+    import onnxruntime as ort
     from kokoro_onnx import Kokoro
-    with _VOICE_LOCK:
+    with _VOICE_LOCK:                          # one sentence at a time
         k = _VOICE_CACHE.get('kokoro')
         if k is None:
-            k = _VOICE_CACHE['kokoro'] = Kokoro(str(KOKORO_DIR / 'kokoro-v1.0.onnx'), str(KOKORO_DIR / 'voices-v1.0.bin'))
-        audio, sr = k.create(text, voice=KOKORO_VOICES[vid][0], speed=max(0.5, min(2.0, rate)), lang='en-us')
+            o = ort.SessionOptions()
+            o.intra_op_num_threads = min(4, os.cpu_count() or 4)      # all six cores were slower than four (v489)
+            k = _VOICE_CACHE['kokoro'] = Kokoro.from_session(
+                ort.InferenceSession(str(KOKORO_DIR / 'kokoro-v1.0.onnx'), o, providers=['CPUExecutionProvider']),
+                str(KOKORO_DIR / 'voices-v1.0.bin'))
+        audio, sr = k.create(text, voice='af_heart', speed=max(0.5, min(2.0, rate)), lang='en-us')
     buf = io.BytesIO()
     with wave.open(buf, 'wb') as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
@@ -4285,25 +4263,38 @@ def kokoro_wav(text: str, vid: str, rate: float) -> bytes:
     return buf.getvalue()
 
 
-def tts_wav(text: str, vid: str, rate: float = 1.0) -> bytes:
+def own_wav(text: str) -> bytes:
+    import shlex
+    with _VOICE_LOCK:
+        r = subprocess.run(shlex.split(CONF['VOICE_CMD']), input=text.encode(), capture_output=True, timeout=30)
+    if r.returncode or r.stdout[:4] != b'RIFF':
+        raise RuntimeError(f'VOICE_CMD gave no WAV (exit {r.returncode})')
+    return level_wav(r.stdout)
+
+
+def piper_wav(text: str, rate: float) -> bytes:
     import io
     import wave
-    if vid in KOKORO_VOICES:
-        return kokoro_wav(text, vid, rate)
     from piper import PiperVoice, SynthesisConfig
-    f, _label, scale = SERVER_VOICES[vid]
-    with _VOICE_LOCK:                          # one synthesis at a time: four cores, shared with Ollama
-        v = _VOICE_CACHE.get(vid)
+    with _VOICE_LOCK:
+        v = _VOICE_CACHE.get('piper')
         if v is None:
-            v = _VOICE_CACHE[vid] = PiperVoice.load(str(VOICE_DIR / f'{f}.onnx'))
+            v = _VOICE_CACHE['piper'] = PiperVoice.load(str(PIPER))
         buf = io.BytesIO()
         with wave.open(buf, 'wb') as w:
             # normalised to full scale the WAV crackles on a phone speaker; 0.7 leaves headroom.
             # Lower noise_scale / noise_w_scale = a smoother, less gravelly voice than Piper's defaults.
             v.synthesize_wav(text, w, syn_config=SynthesisConfig(
-                length_scale=scale / max(0.5, min(2.0, rate)), noise_scale=0.45, noise_w_scale=0.6,
+                length_scale=1.04 / max(0.5, min(2.0, rate)), noise_scale=0.45, noise_w_scale=0.6,
                 normalize_audio=True, volume=0.7))
         return level_wav(buf.getvalue())
+
+
+def tts_wav(text: str, rate: float = 1.0) -> bytes:
+    got = server_voices()
+    if not got:
+        raise RuntimeError('no voice on this machine')
+    return {'own': lambda: own_wav(text), 'natural': lambda: kokoro_wav(text, rate), 'computer': lambda: piper_wav(text, rate)}[got[0]['id']]()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4519,18 +4510,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/build':                  # two file times, nothing private: reload.js watches them
             self._json(200, app_build())
             return
-        if path in ('/api/transcript', '/api/status', '/api/last', '/api/models',
+        if path in ('/api/transcript', '/api/status', '/api/last', '/api/models', '/api/brains',
                     '/api/sessions', '/api/agents', '/api/turn', '/api/voices', '/api/logs', '/api/away', '/api/briefing', '/api/persona',
                     '/api/feed', '/api/files', '/api/file', '/api/prompts', '/api/skills', '/api/skill', '/api/words',
-                    '/api/commands', '/api/acks', '/api/tasks', '/api/widgets', '/api/lists', '/api/favs', '/api/where'):
+                    '/api/commands', '/api/tasks', '/api/widgets', '/api/lists', '/api/favs', '/api/where'):
             if not self._authed():
                 self._json(401, {'error': 'bad token'})
-                return
-            if path == '/api/acks':                   # the send window's quick lines (acks.py), no model in the request
-                import acks
-                name = project_name()
-                acks.refresh_soon(STATE_DIR, name, CONF['PROJECT_DIR'], CONF['LOCAL_URL'], local_model())
-                self._json(200, acks.load(STATE_DIR, name))
                 return
             if path == '/api/where':                  # the two addresses to type, for the Connection settings
                 self._json(200, addresses())
@@ -4596,6 +4581,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {'error': 'since must be epoch seconds'})
                     return
                 self._json(200, {'text': away_summary(since)})
+            elif path == '/api/brains':
+                self._json(200, brains_report())
             elif path == '/api/models':
                 self._json(200, {'models': models_report()})
             elif path == '/api/persona':
@@ -4707,6 +4694,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._muster_stream()
             return
+        if path == '/app.apk' and (paths.REPO / 'voice/dist/konputer-any.apk').is_file():
+            body = (paths.REPO / 'voice/dist/konputer-any.apk').read_bytes()      # for every konputer: no address, no key inside
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/vnd.android.package-archive')
+            self.send_header('Content-Disposition', 'attachment; filename="konputer.apk"')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         seg = unquote(path).strip('/')
         if seg and '/' not in seg and not static_file(path) and seg in _registered_cached():
             path = '/index.html'                  # /bookshelf: the app, opened in that project (s29)
@@ -4734,8 +4730,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _do_POST(self):
         path = self.path.split('?')[0]
-        if path not in ('/api/turn', '/api/cancel', '/api/preview', '/api/stream', '/api/model', '/api/model-check', '/api/effort', '/api/project', '/api/router', '/api/local-model', '/api/model-slot', '/api/cloud-provider', '/api/tts',
-                        '/api/persona', '/api/session', '/api/pair/new', '/api/wrapup', '/api/upload', '/api/capture', '/api/turnend', '/api/clientlog', '/api/prompt', '/api/skill', '/api/tasks', '/api/lists', '/api/favs'):
+        if path not in ('/api/turn', '/api/cancel', '/api/preview', '/api/stream', '/api/model', '/api/model-check', '/api/effort', '/api/project', '/api/brains', '/api/router', '/api/local-model', '/api/model-slot', '/api/cloud-provider', '/api/tts',
+                        '/api/persona', '/api/session', '/api/pair/new', '/api/wrapup', '/api/upload', '/api/capture', '/api/clientlog', '/api/prompt', '/api/skill', '/api/tasks', '/api/lists', '/api/favs'):
             self._json(404, {'error': 'not found'})
             return
         if not self._authed():
@@ -4906,16 +4902,15 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(length) or b'{}')
                 text = str(body.get('text', '')).strip()[:1200]
-                vid = str(body.get('voice', ''))
                 rate = float(body.get('rate') or 1.0)
             except (ValueError, AttributeError, TypeError):
                 self._json(400, {'error': 'bad json'})
                 return
-            if vid not in {**SERVER_VOICES, **KOKORO_VOICES} or not text:
-                self._json(400, {'error': 'unknown voice or empty text', 'voices': server_voices()})
+            if not text:                           # whatever voice an older page names, there is one
+                self._json(400, {'error': 'empty text'})
                 return
             try:
-                wav = tts_wav(text, vid, rate)
+                wav = tts_wav(text, rate)
             except Exception as e:                 # a missing model or a piper error: the page falls back
                 self._json(500, {'error': f'tts: {e}'})
                 return
@@ -4944,6 +4939,23 @@ class Handler(BaseHTTPRequestHandler):
             if not cloud.is_cloud(name):
                 local_prewarm()
             self._json(200, {'local_model': local_model(), 'cloud_provider': cloud_provider(), 'cloud_model': cloud_model()})
+            return
+        if path == '/api/brains':                     # {id}: that one answers here from now on; {helper}: that one takes the small things, '' none
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 1000)) or b'{}')
+                small = 'helper' in body
+                b = str(body['helper'] if small else body.get('id', ''))
+            except (ValueError, AttributeError, TypeError):
+                small, b = False, ''
+            if (b not in BRAINS or not brain_have(b) or (small and b == brain_now())) and not (small and not b):
+                self._json(400, {'error': 'no such brain here'})
+                return
+            if working():                             # the running turn still belongs to the one before
+                self._json(409, {'error': 'It is still working. Switch when it is done.'})
+                return
+            helper_set(b) if small else brain_set(b)
+            log_turn('brain', f'{project_name()} {"helper " if small else ""}-> {b or "none"}', 0.0)
+            self._json(200, brains_report())
             return
         if path == '/api/cloud-provider':
             try:
@@ -5068,25 +5080,6 @@ class Handler(BaseHTTPRequestHandler):
                 line = ''
             log_turn('client', re.sub(r'\s+', ' ', line)[:300], 0.0)
             self._json(200, {'ok': True})
-            return
-        if path == '/api/turnend':
-            # Smart Turn v3 on the live stream's last 8 s: has the speaker finished the
-            # sentence, or only paused? The phone asks at each pause; {'done': probability}.
-            q = parse_qs(urlparse(self.path).query)
-            sid_ = (q.get('id') or [''])[0][:64]
-            st = sttstream._get(sid_, create=False) if sttstream is not None and sid_ else None
-            if st is None or smartturn is None:
-                self._json(200, {'done': None})
-                return
-            try:
-                import numpy as _np
-                pcm = bytes(st.pcm[-16000 * 2 * 8:])
-                a = _np.frombuffer(pcm[:len(pcm) - len(pcm) % 2], dtype=_np.int16).astype(_np.float32) / 32768
-                p_ = round(float(smartturn.predict(a)), 3) if len(a) > 8000 else None
-                log_turn('turnend', f'p={p_} secs={len(a) / 16000:.1f}', 0.0)
-                self._json(200, {'done': p_})
-            except Exception as e:
-                self._json(200, {'done': None, 'error': str(e)[:120]})
             return
         if path == '/api/stream':
             # live transcription while the button is held: ?id=<stream>&rate=<hz>[&final=1],
@@ -5223,18 +5216,9 @@ class Handler(BaseHTTPRequestHandler):
             log_turn('key', f'key saved {kc[0]}', time.monotonic() - started)
             return
 
-        opts = parse_opts(self.headers.get('X-Voice-Opts', ''), body_obj)
+        opts = parse_opts(self.headers.get('X-Voice-Opts', ''), body_obj, detail_length())
         verbosity = opts['verbosity']
         act = lambda kind, d: self._sse(kind, d)  # noqa: E731
-
-        # --- a voice interrupt that only heard the phone's own reading: drop it, read on
-        echo_ref = unquote(self.headers.get('X-Voice-Echo') or '').strip()
-        if echo_ref and body_obj is None and is_echo(transcript, echo_ref):
-            self._sse_head()
-            self._sse('echo', {'text': transcript})
-            self._sse('done', {'kind': 'echo'})
-            log_turn('echo', transcript, time.monotonic() - started, verbosity)
-            return
 
         # --- control words come first: a "stop" must not wait behind the turn it stops
         cv = verbs.control_verb(transcript)
@@ -5453,17 +5437,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             v = (None if boot else safety.verb(transcript, effective_sid())) or (   # before "engage <project>"; a choice button too
                 None if skip else verbs.try_verb(transcript, Path(CONF['PROJECT_DIR']), Path(CONF['TMUX_CONF'])))
-            hv = None if skip else hide_verb(transcript)
-            if hv:
-                part, on = hv
-                for one in part.split():
-                    self._sse('hide', {'part': one, 'on': on})
-                name = 'Everything' if part == 'all' else ' and '.join(part.split()).capitalize()
-                say(f"{name} {'back' if on else 'hidden'}." + ('' if on or part != 'all' else ' The gear stays.'))
-                end_turn(rec, 'hide')
-                self._sse('done', {'kind': 'hide'})
-                log_turn('hide', transcript, time.monotonic() - started, verbosity)
-                return
             if not v and not skip:
                 sv = search_verb(transcript)
                 if sv:
@@ -5671,6 +5644,8 @@ class Handler(BaseHTTPRequestHandler):
             if route == 'local':
                 self._sse('chirp', {})
                 said = []
+                small = 'local' if force == 'local' or router_mode() in ('local-only', 'claude') else helper_name()
+                signs = {} if small == 'local' else {'prov': small}
                 # the parts of the app you named are lit by the local reply, whatever it says
                 lit = [''.join(f'[[show:{i}]]' for i in hooks.named(transcript, ui_elements()))]
                 def say_local(t, _s=say):
@@ -5679,26 +5654,26 @@ class Handler(BaseHTTPRequestHandler):
                     if not t.strip():
                         return
                     if not said:                  # tag the bubble before the first word, not before a pass
-                        self._sse('who', {'src': 'local', 'model': local_model()})
+                        self._sse('who', {'src': 'local' if small == 'local' else 'cloud', 'model': helper_model(small), 'small': True})
                     said.append(t)
                     if lit[0] and '[[show:' not in t:
                         t = f'{t} {lit[0]}'
                     lit[0] = ''
                     _s(t)
                 if found:
-                    got = local_try(f'Project lines:\n{found}\n\nQuestion: {transcript}', say_local,
+                    got = helper_try(small, f'Project lines:\n{found}\n\nQuestion: {transcript}', say_local,
                                     first_byte_timeout=55, system=FETCH_SYS, label='reading the notes')
                 else:
                     ctx = log_context(transcript) if log_ask else aside_context()
-                    got = local_try(transcript, say_local, context=ctx, first_byte_timeout=55,
+                    got = helper_try(small, transcript, say_local, context=ctx, first_byte_timeout=55,
                                     system=LOG_SYS if log_ask else None,
                                     label='reading the session log' if log_ask else 'answering')
                 if got == 'pass' and (router_mode() == 'local-only' or force == 'local'):
                     say_local('That one needs more than I have here. Say "ask Claude" to send it on.')
                     got = 'answered'
                 if got == 'answered':
-                    add_local_note(transcript, ' '.join(said))
-                    end_turn(rec, 'local'); self._sse('done', {'kind': 'local', 'model': local_model()})
+                    add_local_note(transcript, ' '.join(said), **signs)
+                    end_turn(rec, 'local'); self._sse('done', {'kind': 'local', 'model': helper_model(small)})
                     log_turn('local', transcript, time.monotonic() - started, verbosity)
                     return
                 if router_mode() == 'local-only' and not force:
@@ -5947,6 +5922,8 @@ def projects_report() -> list:
     except Exception:                             # the menu must open whatever tmux does
         asks = {}
     for g in out:
+        if Path(g['path']) == paths.REPO:         # konputer itself: the menu pins it first (v488)
+            g['root'] = True
         try:
             doing = ''
             if g['busy']:
@@ -6045,6 +6022,71 @@ def feed_stamp(sid: str) -> str:
         return f"{sid}:{status.session_paths(CONF, sid)[0].stat().st_mtime_ns}:{local}" if sid else f':{local}'
     except (OSError, IndexError, TypeError):
         return f'{sid}:{local}'
+
+
+# ---- brains (v497): who can answer here, one socket each in the project's own panel -------------
+# The three old switches (which AI program, which cloud provider, who gets the message) behind one choice. Only what this computer
+# really has is a chip; the rest is behind one empty socket, with the line that adds it. Signing in stays the human's own step.
+BRAINS = {'claude': 'Claude', 'opencode': 'OpenCode', 'gemini': 'Gemini', 'groq': 'Groq', 'local': 'Local'}
+BRAIN_ADD = {
+    'claude': ('With a Claude plan. Paste this on your computer, then run claude once and log in.', 'curl -fsSL https://claude.ai/install.sh | bash'),
+    'opencode': ("With another AI's key. Paste this on your computer, then run opencode auth login.", 'curl -fsSL https://opencode.ai/install | bash'),
+    'local': ('Free and private, on this computer. Paste this there, then run ollama pull llama3.2:3b.', 'curl -fsSL https://ollama.com/install.sh | sh'),
+    'gemini': ('Get a key at aistudio.google.com, then type it here in the chat as: gemini key, and the key.', ''),
+    'groq': ('Get a key at console.groq.com, then type it here in the chat as: groq key, and the key.', ''),
+}
+
+
+def brain_have(b: str) -> bool:
+    if b == 'claude':
+        return Path(CONF['CLAUDE_BIN']).is_file()
+    if b == 'opencode':
+        return bool(engines.acp.where(CONF))
+    return bool(installed_local_models()) if b == 'local' else cloud.has_key(STATE_DIR, b)
+
+
+def brain_now() -> str:
+    """Which one answers what you send here."""
+    if router_mode() == 'local-only':
+        return 'local'
+    return engine_name() if engine_label() else cloud_provider()
+
+
+def brains_report() -> dict:
+    now, slots = brain_now(), slots_report()
+    have = [b for b in BRAINS if brain_have(b)]
+    return {'now': now, 'router': router_mode(), 'helper': helper_name() if router_mode() in ('local', 'relay') else '', 'effort': current_effort() or 'default',
+            'claude': models_report(), 'slots': {k: v for k, v in slots.items() if k in have},
+            'have': [{'id': b, 'name': BRAINS[b]} for b in have],
+            'add': [{'id': b, 'name': BRAINS[b], 'how': BRAIN_ADD[b][0], 'line': BRAIN_ADD[b][1]} for b in BRAINS if b not in have]}
+
+
+def helper_set(b: str):
+    """That brain takes quick chat and lookups beside the main one; '' takes the small one out."""
+    if b:
+        scoped_w(HELPER_FILE).write_text(b)
+        if router_mode() != 'relay' or b != 'local':
+            set_router('local')
+        if b == 'local':
+            local_prewarm()                          # its first answer would wait for the disk
+        if get_persona().get('local', 50) <= 0:      # the Local dial at zero would leave it nothing to do
+            set_persona({'local': 50})
+    elif router_mode() in ('local', 'relay'):
+        set_router('claude')
+
+
+def brain_set(b: str):
+    """Hands this project to that brain. The small one beside it (local first, relay) stays, unless it is this one."""
+    if b != 'local' and helper_name() == b:
+        helper_set('local' if brain_have('local') else '')
+    if b == 'local':
+        set_router('local-only')
+        return
+    if router_mode() in ('local-only', 'dictate'):
+        set_router('claude')
+    scoped_w(ENGINE_FILE).write_text('opencode' if b == 'opencode' else engines.DEFAULT)
+    if b != 'opencode':
+        scoped_w(CLOUD_PROVIDER_FILE).write_text(b)
 
 
 def models_report() -> list:
@@ -6206,7 +6248,7 @@ def selftest():
         _ask = {'type': 'user', 'timestamp': '2026-12-25T08:00:00Z', 'message': {'role': 'user', 'content': 'look at it'}}
         _lf.write_text(json.dumps(_ask) + '\n' + json.dumps({'type': 'assistant', 'timestamp': '2026-12-25T08:00:05Z', 'message': {
             'role': 'assistant', 'content': [{'type': 'tool_use', 'id': 'a', 'name': 'Read', 'input': {'file_path': '/x/y.py'}}]}}) + '\n')
-        assert last_beat(_lf) == [['f', 0, 0]], last_beat(_lf)
+        assert last_beat(_lf) == [['r', 0, 0]], last_beat(_lf)
         with open(_lf, 'a') as _f:
             _f.write(json.dumps(_ask) + '\n')                 # a new message: nothing done in it yet
         assert last_beat(_lf) == [] and last_beat(Path(_md) / 'gone') == []
@@ -6307,16 +6349,6 @@ def selftest():
     for q in ('how are you doing', 'How are you?', 'tell me a joke', 'what do you think of rainy days', 'thanks', 'Testing.',
               'hey, can you hear me', 'good night'):
         assert relay_route(q) == 'local', q
-    # echo: what the phone misheard of its own reading, from the voice log, session 10
-    assert is_echo("Your desktop won't be a", "Your desktop won't ding after phone turns anymore. I tested both cases.")
-    assert is_echo('The old version is saved next to it as a backup version of the dealer.',
-                   'The hook only exists here. The old version is saved next to it as a backup.')
-    # the phone sends only the sentence being read and the one before, so an answer reusing an
-    # earlier question's words is never compared against it
-    for real in ('stop', 'Fix the echo properly', 'no wait, what about the desktop', 'Yeah.',
-                 'go back to the hook question and add it to the repo'):
-        assert not is_echo(real, "Your desktop won't ding after phone turns anymore. The old version is saved "
-                                 'next to it as a backup. Want me to add it to the repo?'), real
     assert claims('Got it. List of all commands is ready.') and not claims('It is done by the server, not the model.')
     hooks.selftest()
     assert '[[show:wrapBtn]]' in (guide_verb('what does the shut down button do?') or '')
@@ -6369,6 +6401,7 @@ def selftest():
         assert persona_verb('Directness 90.') and get_persona()['directness'] == 90
         assert persona_verb('humor to 40%') and get_persona()['humor'] == 40
         assert persona_verb('less detail') and get_persona()['detail'] == 20
+        assert detail_length() == 'one' and parse_opts('', None, detail_length())['verbosity'] == 'one' and parse_opts('{"verbosity":"full"}', None, 'one')['verbosity'] == 'full'
         assert persona_verb('more warmth') and get_persona()['warmth'] == 20
         assert persona_verb('no humor') and get_persona()['humor'] == 0
         assert persona_verb('max directness') and get_persona()['directness'] == 100
@@ -6706,12 +6739,11 @@ def main():
     profiles_refresh()          # warm the board's profile cache; nothing waits on it
     threading.Thread(target=get_model, daemon=True).start()  # warm the model
 
-    def _warm_voices():          # each Piper voice costs 1-2 s to load on its first line
-        for v in server_voices():
-            try:
-                tts_wav('Ready.', v['id'])
-            except Exception:
-                pass
+    def _warm_voices():          # the first line would wait 1-2 s for the voice to load
+        try:
+            tts_wav('Ready.')
+        except Exception:
+            pass
     threading.Thread(target=_warm_voices, daemon=True).start()
     local_prewarm()              # and the local model's cached conversation
     for name, d in registered_projects().items():      # logs from before s32 get their <project>-<date>-<count> names

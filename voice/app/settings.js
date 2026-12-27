@@ -20,35 +20,33 @@ const FIRST_OPEN = (() => { try { return localStorage.getItem(SETTINGS_KEY) === 
   } catch (e) {}
 })();
 const SETTINGS_DEFAULTS = {
-  voice: '', rate: 1.05, pitch: 1.0,          // speech
-  output: 'auto',                             // auto | speaker | phones (Android shell only)
-  speak: true, volume: 1, muted: false, autoListen: false, verbosity: 'brief', chirp: true,   // replies
+  voice: '', rate: 1.05,                      // speech
+  volume: 1, muted: false, chirp: true, chirpSound: 'half',   // replies; chirpSound: drive | half | floppy, one of them stays
   talk: 'hold', loadHistory: true,            // talk
-  voiceBarge: false,                          // talk over the reply to stop it (Android shell only)
-  talkMode: 'hold',                           // talk button: both | tap (conversation only) | hold (memo only)
+  talkBtn: true,                              // the big talk button on the screen; off only where a volume key talks (v505)
   talkKey: 'down',                            // the phone shell's hold-to-talk volume key: down | up; the other one confirms (session 18)
   graceMs: 2000,                              // the take-back window after sending: 0 (off) 500 1000 2000 3000 ms
-  quickLines: false,                          // the canned quick lines during that window
   crt: 'amber',                               // screen — the app's colour: amber | green | white | eink
   chatColor: {},                              // chat log, per project: { "<project>": auto | screen | <hue> }
   favs: [],                                   // starred projects, lowercase names, listed first in the menu (session 27)
-  anim: true,                                 // motion and the boot/shut down effects
-  hide: []                                    // parts of the screen switched off (Show)
+  noise: false, noiseVol: 0.3,                // background noise (noise.js): on or not, and how loud
+  anim: true                                  // motion and the boot/shut down effects
 };
 // Missing keys fall back to defaults, so a later phase can add a field without a migration.
 const settings = Object.assign({}, SETTINGS_DEFAULTS, (() => {
   try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { return {}; }
 })());
-
-// Once (session 5): the mic opens only while the button is held, unless chosen otherwise. Older
-// saves carried 'both' and voice interrupt on, which left the phone listening to the room.
-if (!settings.holdV1 && !/[?&]selftest=1/.test(location.search)) {
-  Object.assign(settings, { talkMode: 'hold', voiceBarge: false, autoListen: false, holdV1: true });
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
-}
+if ('cozy' in settings) { settings.noise = settings.cozy; settings.noiseVol = settings.cozyVol; for (const k of ['cozy', 'cozyVol', 'cozyFan', 'hide', 'pitch', 'quickLines']) delete settings[k]; }   // its name until v494
+for (const k of ['output', 'noiseFan']) delete settings[k];
+if (!settings.tvV1) delete settings.verbosity;             // the Detail dial says it now (v496); a TV keeps its own
+// One volume (v495): all the way down is text only. volumeWas is where "on" goes back to.
+if (settings.speak === false && settings.volume > 0) { settings.volumeWas = settings.volume; settings.volume = 0; }
+function volumeSaid() { settings.speak = settings.volume > 0; if (settings.speak) settings.volumeWas = settings.volume; }
+volumeSaid();
 
 function saveSettings(patch) {
   Object.assign(settings, patch);
+  if ('volume' in patch) volumeSaid();
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
   applySettings();
 }
@@ -56,19 +54,18 @@ function saveSettings(patch) {
 // Push the stored values into the speech tier and the document.
 function applySettings() {
   SpeechOut.setRate(settings.rate);
-  SpeechOut.setPitch(settings.pitch);
   SpeechOut.setVoice(settings.voice);
-  SpeechOut.setOutput(settings.output);
+  SpeechOut.setOutput('auto');                             // follows the headphones
   SpeechOut.setMuted(!settings.speak);
   const v = settings.muted ? 0 : settings.volume;          // muted = silent, still reading along
   SpeechOut.setVolume(v);
   if (typeof SrvTTS !== 'undefined') SrvTTS.setVolume(v);
   if (typeof paintMute === 'function') paintMute();
-  if (!settings.voiceBarge && window.Barge) { try { Barge.disarm(); } catch (e) {} }   // off means off now
   document.body.dataset.talk = settings.talk;
   document.body.dataset.crt = settings.crt;
   document.body.dataset.anim = settings.anim ? 'on' : 'off';
-  applyHidden();
+  document.body.toggleAttribute('data-notalk', !settings.talkBtn && !!(window.App && typeof App.setTalkKeys === 'function'));
+
   applyNeeded();
   applyChatColor();
   // the browser/WebView chrome follows the skin — a black bar above a white e-ink page
@@ -85,14 +82,8 @@ function applySettings() {
 // Only visible if needed (rulebook 21, session 25): a row whose setting can do nothing right now
 // is put away, not greyed. Its own [hidden] (no shell, no feature) is left alone: this is a class.
 function applyNeeded() {
-  const row = id => { const el = document.getElementById(id); return el && el.closest('.row'); };
-  const need = (id, on) => { const r = row(id); if (r) r.classList.toggle('unneeded', !on); };
-  const speak = settings.speak !== false;
-  for (const id of ['voiceSel', 'volume', 'outputSel', 'rate', 'pitch', 'preview', 'optAuto']) need(id, speak);
-  need('optVoiceBarge', speak && settings.talkMode !== 'hold');
-  need('tkSize', !!settings.termKbd);
-  const vb = document.querySelector('.set-box[data-cat="voice"]');   // nothing left in Voice: the box goes too
-  if (vb) vb.classList.toggle('unneeded', ![...vb.querySelectorAll('.row')].some(r => !r.hidden && !r.classList.contains('unneeded')));
+  const need = (id, on) => { const el = document.getElementById(id), r = el && el.closest('.prow'); if (r) r.classList.toggle('unneeded', !on); };
+  need('rate', settings.speak);
 }
 
 // ---- chat colour: the chat log's tint, chosen per project ----------------------
@@ -113,74 +104,10 @@ function applyChatColor() {
   const key = chatKey(), c = chatChoice();
   if (key) log.dataset.chat = c; else delete log.dataset.chat;   // no project yet: no tint until one is known
 }
-function paintChatSeg() {
-  const seg = document.getElementById('chatColor'); if (!seg) return;
-  const c = chatChoice();
-  seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.c === c));
-}
-function bindChatSeg() {
-  const seg = document.getElementById('chatColor'); if (!seg) return;
-  paintChatSeg();
-  seg.onclick = e => {
-    const b = e.target.closest('button'); const key = chatKey();
-    if (!b || !key || !CHAT_CHOICES.includes(b.dataset.c)) return;
-    const map = Object.assign({}, settings.chatColor);
-    if (b.dataset.c === 'auto') delete map[key]; else map[key] = b.dataset.c;   // auto is the default: not stored
-    saveSettings({ chatColor: map }); paintChatSeg();
-  };
-}
-
-// ---- Show: every part of the screen can be switched off (the human, session 12) -----------
-// One list drives the switches, the stylesheet and the spoken "hide the meters" (the server's
-// HIDE_PARTS uses the same ids). The gear is not here: it is the way back in.
-const UI_PARTS = [
-  ['clock',    'Clock and battery', 'the top bar\'s own clock',          '#sysBar'],
-  ['status',   'Status mark',       'the dot beside the clock',           '#status'],
-  ['project',  'Project name',      'and the chat name, top left',        'header .title'],
-  ['speaker',  'Speaker',           'the mute button',                    '#muteBtn'],
-  ['meters',   'Meters',            'context and usage bars',             '#statusline, #ctxWarn'],
-  ['activity', 'Activity bar',      'the pulse and the activity line',     '#beam, #activity'],
-  ['tags',     'Reply tags',        'CLAUDE, LOCAL over each reply',      '.comp[data-model]::after'],
-  ['trails',   'Handover trails',   'you, local, claude boxes',           '#log .trail'],
-  ['thinking', 'Thinking',          'the thinking box and its dots',      '#log .thinking'],
-  ['caption',  'Caption',           'live words and the mic level',       '#caption, #meter'],
-  ['power',    'Shut down button',  'bottom left',                        '#wrapBtn'],
-  ['clip',     'Paperclip',         'attach files',                       '#clip'],
-  ['text',     'Text box',          'and the send button',                '#text, #send'],
-  ['talk',     'Talk button',       'the volume key still talks',         '#talk']
-];
-function hiddenParts() { return Array.isArray(settings.hide) ? settings.hide : []; }
-function applyHidden() {
-  let st = document.getElementById('hideStyle');
-  if (!st) { st = document.createElement('style'); st.id = 'hideStyle'; document.head.appendChild(st); }
-  const off = hiddenParts();
-  st.textContent = UI_PARTS.filter(p => off.includes(p[0]))
-    .map(p => p[3].split(',').map(x => x.trim()).join(', ') + ' { display: none !important; }').join('\n');
-  paintShowParts();
-}
-function setPartShown(id, on) {
-  const ids = id === 'all' ? UI_PARTS.map(p => p[0]) : [id];
-  let off = hiddenParts().filter(x => !ids.includes(x));
-  if (!on) off = off.concat(ids);
-  saveSettings({ hide: off });
-}
-function paintShowParts() {
-  const box = document.getElementById('showParts'); if (!box) return;
-  const off = hiddenParts();
-  box.querySelectorAll('[data-part]').forEach(b => setSwitch(b, !off.includes(b.dataset.part)));
-}
-function bindShowParts() {
-  const box = document.getElementById('showParts'); if (!box || box.childElementCount) return;
-  for (const [id, name, what] of UI_PARTS) {
-    const row = document.createElement('div'); row.className = 'row';
-    const lab = document.createElement('label'); lab.textContent = name;
-    const sm = document.createElement('small'); sm.textContent = what; lab.appendChild(sm);
-    const sw = document.createElement('button'); sw.className = 'switch'; sw.setAttribute('role', 'switch');
-    sw.id = 'show-' + id; sw.dataset.part = id;
-    sw.onclick = () => setPartShown(id, hiddenParts().includes(id));
-    row.append(lab, sw); box.appendChild(row);
-  }
-  paintShowParts();
+function setChatColor(key, c) {                       // amber is the default: not stored
+  const map = Object.assign({}, settings.chatColor);
+  if (c === 'amber') delete map[key]; else map[key] = c;
+  saveSettings({ chatColor: map });
 }
 
 // The header of every turn request: what the server needs to shape the answer.
@@ -201,76 +128,56 @@ function openSheet() {                          // drops from the top bar, out o
 }
 function closeSheet() { if (typeof popInto === 'function') popInto(S('sheet'), S('gear')); S('sheet').hidden = true;  S('scrim').hidden = true; S('gear').setAttribute('aria-expanded', 'false'); }
 
-function setSwitch(el, on) { el.setAttribute('aria-checked', on ? 'true' : 'false'); }
-function bindSwitch(id, key) {
-  const el = S(id); setSwitch(el, settings[key]);
-  el.onclick = () => { setSwitch(el, !settings[key]); saveSettings({ [key]: !settings[key] }); };
+// A choice as a slider with named stops, in the dials' shape (v498): its word beside it, what it means under it.
+// stops: [[value, word, line]]. pick runs when it is let go. el._word(value) sets it by name, for a spoken command.
+function bindStops(id, stops, now, pick) {              // id, or the slider itself
+  const el = typeof id === 'string' ? S(id) : id, row = el.parentNode, show = k => { const s = stops[k]; row.querySelector('.pval').textContent = s[1]; row.querySelector('.psays').textContent = s[2]; el.setAttribute('aria-valuetext', s[1]); dialLit(el); };
+  el.max = stops.length - 1; el.style.setProperty('--parts', stops.length - 1); el.dataset.notch = '1';
+  el._paint = () => { el.value = Math.max(0, stops.findIndex(s => s[0] === now())); show(+el.value); };
+  el.oninput = () => show(+el.value);
+  el.onchange = () => { pick(stops[+el.value][0]); el._paint(); };
+  el._word = v => { const k = stops.findIndex(s => s[0] === v); if (k < 0) return false; el.value = k; el.onchange(); return true; };
+  el._paint();
 }
-function bindSeg(id, attr, key) {
-  const seg = S(id);
-  const paint = () => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset[attr] === settings[key]));
-  paint();
-  seg.onclick = e => { const b = e.target.closest('button'); if (!b) return; saveSettings({ [key]: b.dataset[attr] }); paint(); };
+// off, on (the last one picked), or one of the three sounds; nothing = only paint what is chosen
+function setChirp(v) {
+  if (v) saveSettings(v === 'off' ? { chirp: false } : v === 'on' ? { chirp: true } : { chirp: true, chirpSound: v });
+  if (S('chirpSel')._paint) S('chirpSel')._paint();
 }
-
-// Terminal keyboard size: three key heights; dragging the keyboard's grip still sets any height
-// between, and the nearest size lights up.
+// The app's own keyboard: off, or one of three key heights. Dragging its grip still sets any height between, and the nearest lights up.
+// kbdOn is app.js putting it up or away.
 const TK_SIZES = { s: 34, m: 42, l: 52 };
-function bindKbdSize() {
-  const seg = S('tkSize'); if (!seg) return;
-  const paint = () => {
-    const h = +settings.termKbdH || 40;
-    const near = Object.keys(TK_SIZES).reduce((a, k) => Math.abs(TK_SIZES[k] - h) < Math.abs(TK_SIZES[a] - h) ? k : a, 'm');
-    seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.s === near));
-  };
-  paint();
-  seg.onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    saveSettings({ termKbdH: TK_SIZES[b.dataset.s] }); paint();
-    const pad = S('termKbd'); if (pad) pad.style.setProperty('--tk-h', TK_SIZES[b.dataset.s] + 'px');
-  };
+function setKbd(v) {                                // off | s | m | l | on (as it was last)
+  if (v) {
+    const patch = { termKbd: v !== 'off' }; if (TK_SIZES[v]) patch.termKbdH = TK_SIZES[v];
+    saveSettings(patch); if (typeof kbdOn === 'function') kbdOn(patch.termKbd);
+    const pad = S('termKbd'); if (pad && TK_SIZES[v]) pad.style.setProperty('--tk-h', TK_SIZES[v] + 'px');
+  }
+  if (S('optTermKbd')._paint) S('optTermKbd')._paint();
+}
+function kbdNow() {
+  const h = +settings.termKbdH || 40;
+  return settings.termKbd ? Object.keys(TK_SIZES).reduce((a, k) => Math.abs(TK_SIZES[k] - h) < Math.abs(TK_SIZES[a] - h) ? k : a, 'm') : 'off';
+}
+function bindKbd() {
+  bindStops('optTermKbd', [['off', 'Off', "The phone's own keyboard."], ['s', 'Small', "Konputer's own keys, small."], ['m', 'Medium', "Konputer's own keys."], ['l', 'Large', "Konputer's own keys, large."]], kbdNow, setKbd);
 }
 
-// Fills the voice <select>; returns how many voices it found (the self-test reads this).
+// The computer has one voice or none (v489). With none, the phone or the browser reads. Returns how many can (the self-test reads this).
 async function loadVoices() {
-  const sel = S('voiceSel');
-  if (sheetVoicesLoaded) return sel.options.length - 1;
-  const list = await SpeechOut.voices();
-  sel.innerHTML = '<option value="">Default</option>';
-  // the machine's own voices first: natural, the same on every device
-  let srv = [];
+  if (sheetVoicesLoaded) return 1;
+  let srv = null;
   try {
     const r = await fetch('/api/voices', { headers: { 'X-Voice-Token': token }, cache: 'no-store' });
     if (r.ok) srv = (await r.json()).voices || [];
   } catch (e) {}
-  // When the computer's four voices are there, they are the whole list — the phone's dozens
-  // only appear as the fallback when the computer cannot be reached.
-  if (srv.length) {
-    sel.innerHTML = '';
-    for (const v of srv) { const o = document.createElement('option'); o.value = 'srv:' + v.id; o.textContent = v.label; sel.appendChild(o); }
-    if (!srv.some(v => 'srv:' + v.id === settings.voice)) saveSettings({ voice: 'srv:' + srv[0].id });
-    sel.value = settings.voice;
-    S('voiceNote').textContent = 'voices on konputer';
-    sheetVoicesLoaded = true;
-    return srv.length;
-  }
-  for (const v of list) {
-    const o = document.createElement('option');
-    o.value = v.name; o.textContent = v.label;
-    if (v.name === settings.voice) o.selected = true;
-    (srv.length ? phoneGroup() : sel).appendChild(o);
-  }
-  function phoneGroup() {
-    let g = sel.querySelector('optgroup[data-phone]');
-    if (!g) { g = document.createElement('optgroup'); g.label = SpeechOut.native() ? 'This phone' : 'This browser'; g.dataset.phone = '1'; sel.appendChild(g); }
-    return g;
-  }
-  S('voiceNote').textContent = (srv.length || list.length)
-    ? `${srv.length} on konputer · ${list.length} on this ${SpeechOut.native() ? 'phone' : 'browser'}`
-    : (SpeechOut.native() ? 'voice list needs the newer app build' : 'no speech engine here');
-  sheetVoicesLoaded = (list.length + srv.length) > 0;
-  return list.length;
+  if (!srv) return (await SpeechOut.voices()).length;          // not reached: what was used stays
+  const v = srv.length ? 'srv:' + srv[0].id : '';
+  if (settings.voice !== v) saveSettings({ voice: v });
+  sheetVoicesLoaded = true;
+  return srv.length || (await SpeechOut.voices()).length;
 }
+setTimeout(() => { if (token) loadVoices(); }, 1200);
 
 // Which road this page came by. The phone's shell knows (App.road, shell 0.19); a browser on the home address
 // is at home. Anything else cannot tell, so the line stays away.
@@ -294,10 +201,12 @@ async function refreshConnection() {
     const r = await fetch('/api/health', { cache: 'no-store' });
     const j = await r.json();
     const ms = Math.round(performance.now() - t0);
+    const road = roadNow(); S('connLine').textContent = 'Connected' + (road === 'home Wi-Fi' ? ', at home' : road ? ', away from home' : ''); S('connLine').className = '';
     S('connHealth').textContent = `ok · ${ms} ms`; S('connHealth').className = 'kv mono ok';
     S('connModel').textContent = (j.model || '?') + (j.model_loaded ? '' : ' (cold)');
     S('connThread').textContent = j.session ? 'open' : 'none yet';
   } catch (e) {
+    S('connLine').textContent = 'Not connected'; S('connLine').className = 'bad';
     S('connHealth').textContent = 'unreachable'; S('connHealth').className = 'kv mono bad';
   }
 }
@@ -321,7 +230,7 @@ function paintPersona(p) {
 const DIAL_SAYS = {
   humor: ['Straight answers, no jokes.', 'A light touch now and then.', 'Dry and sarcastic, inside the answer.'],
   directness: ['Diplomatic: options rather than verdicts.', 'A clear view, framed gently.', 'The answer first, said plainly, bad news included.'],
-  detail: ['As short as it gets: one sentence.', 'The answer plus the one reason that matters.', 'The answer, why, and the key catch.'],
+  detail: ['As short as it gets: one sentence.', 'Up to three sentences: the answer and the reason that matters.', 'Up to two short paragraphs: the answer, why, and the key catch.'],
   warmth: ['Brisk: just the facts.', 'Polite and even.', 'Friendly and glad to help.'],
   initiative: ['Answers what you asked, then stops.', 'Offers an idea when it is clearly useful.', 'Says what it would do next, and why.'],
   persistence: ['Says its view once, then does it your way.', 'Argues one more round, then does it your way.', 'Argues up to three rounds, then does it your way.'],
@@ -344,24 +253,6 @@ function dialSays(k, v) {
   }
   const t = DIAL_SAYS[k]; if (!t) return '';
   return t[v < 34 ? 0 : v < 67 ? 1 : 2];
-}
-// Length: a three-stop slider (the human, session 13), saved as before: one | brief | full
-const LENGTHS = [['one', 'One', 'One short sentence per reply.'],
-                 ['brief', 'Brief', 'Up to three sentences, plus a short list.'],
-                 ['full', 'Full', 'A fuller answer, up to two short paragraphs.']];
-function lengthShow(el) {
-  const k = +el.value, L = LENGTHS[k] || LENGTHS[1];
-  el.style.setProperty('--fill', (k * 50) + '%');
-  const v = el.parentNode.querySelector('.pval'); if (v) v.textContent = L[1];
-  let say = el.parentNode.querySelector('.psays');
-  if (!say) { say = document.createElement('small'); say.className = 'psays'; el.parentNode.appendChild(say); }
-  say.textContent = L[2];
-}
-function bindLength() {
-  const el = S('verbosity'); if (!el) return;
-  const at = LENGTHS.findIndex(L => L[0] === settings.verbosity);
-  el.value = at < 0 ? 1 : at; lengthShow(el);
-  el.oninput = () => { lengthShow(el); saveSettings({ verbosity: LENGTHS[+el.value][0] }); };
 }
 function personaShow(el) {
   el.style.setProperty('--fill', el.value + '%');
@@ -397,60 +288,53 @@ function bindPersona() {
 
 function initSettingsUI() {
   S('gear').onclick = () => { if (S('sheet').hidden) openSheet(); else closeSheet(); };
-  const foldAll = open => S('sheet').querySelectorAll('details.set-box').forEach(b => { b.open = open; });
-  S('sheetOpenAll').onclick = () => foldAll(true);
-  S('sheetFoldAll').onclick = () => foldAll(false);
   S('scrim').onclick = closeSheet;
   S('sheetClose').onclick = closeSheet;
 
-  S('rate').value = settings.rate;   S('rateVal').textContent = (+settings.rate).toFixed(2);
-  S('pitch').value = settings.pitch; S('pitchVal').textContent = (+settings.pitch).toFixed(2);
-  S('rate').oninput  = e => { S('rateVal').textContent = (+e.target.value).toFixed(2);  saveSettings({ rate: +e.target.value }); };
-  S('pitch').oninput = e => { S('pitchVal').textContent = (+e.target.value).toFixed(2); saveSettings({ pitch: +e.target.value }); };
-  S('volume').value = settings.volume; S('volVal').textContent = Math.round(settings.volume * 100) + '%';
-  for (const id of ['rate', 'pitch', 'volume']) { dialLit(S(id)); S(id).addEventListener('input', e => dialLit(e.target)); }
-  S('volume').oninput = e => { S('volVal').textContent = Math.round(e.target.value * 100) + '%'; saveSettings({ volume: +e.target.value }); };
-  S('voiceSel').onchange = e => saveSettings({ voice: e.target.value });
-  S('preview').onclick = () => SpeechOut.preview('Konputer, reporting. This is the voice you chose.');
-
-  bindSwitch('optSpeak', 'speak');
-  bindSwitch('optAuto', 'autoListen');
-  bindSwitch('optChirp', 'chirp');
-  // flipped either way, it plays the chirp once, so you know the sound you are switching (session 13)
-  S('optChirp').addEventListener('click', () => {
-    try { SpeechOut.prime(); SpeechOut.chirp(1, typeof CHIRP_TONES === 'object' ? CHIRP_TONES[1] : undefined); } catch (e) {}
-  });
-  bindSwitch('optAnim', 'anim');
-  // Interrupt by voice needs the shell's echo-cancelled listener; a plain browser has none.
-  if (window.Barge) bindSwitch('optVoiceBarge', 'voiceBarge');
-  else { const r = S('optVoiceBarge'); if (r && r.closest('.row')) r.closest('.row').hidden = true; }
-  bindLength();
-  // Choosing the output needs the shell; a browser or an older app has no say in it.
-  if (SpeechOut.has('setOutput')) {
-    bindSeg('outputSel', 'o', 'output');
-    S('outputSel').addEventListener('click', e => { if (e.target.closest('button') && typeof rerouteSpeech === 'function') rerouteSpeech(); });
-  } else { const r = S('outputSel'); if (r && r.closest('.row')) r.closest('.row').hidden = true; }
-  bindSeg('crtColor', 'c', 'crt');
-  bindSeg('talkMode', 'm', 'talkMode');
-  bindSwitch('optQuick', 'quickLines');
+  const slide = (id, from, text, save, says) => {   // as the dials are: its value beside it, what that does under it
+    const el = S(id), show = () => { dialLit(el); el.parentNode.querySelector('.pval').textContent = text(+el.value); el.parentNode.querySelector('.psays').textContent = says(+el.value); };
+    el.value = from; show(); el.oninput = () => { save(+el.value); show(); };
+  };
+  const pct = v => Math.round(v * 100) + '%';
+  slide('volume', settings.volume, v => v ? pct(v) : 'Text', v => saveSettings({ volume: v }),
+    v => !v ? 'It only writes, nothing is read aloud.' : v < .34 ? 'Reads its answers aloud, quietly.' : 'Reads its answers aloud.');
+  slide('rate', settings.rate, v => v.toFixed(2) + '×', v => saveSettings({ rate: v }),
+    v => v < .95 ? 'Talks slowly.' : v <= 1.15 ? 'Talks at a normal pace.' : v < 1.5 ? 'Talks fast.' : 'Talks very fast.');
+  S('rate').onchange = () => { if (!settings.muted) SpeechOut.preview('This is how fast I read.'); };
+  slide('optNoise', settings.noise ? settings.noiseVol : 0, v => v ? pct(v) : 'Off', v => {
+    const was = settings.noise; saveSettings(v ? { noise: true, noiseVol: v } : { noise: false });
+    if (was !== settings.noise && typeof Noise !== 'undefined') Noise.sync();
+  }, v => !v ? 'Silent while it works.' : 'A hard drive while it works, and clicks under your taps.');
+  bindStops('chirpSel', [['off', 'Off', 'No sound when it listens or answers.'], ['drive', 'Drive', 'A drive clicks when it listens and when an answer is ready.'],
+    ['half', 'Half', 'Half drive, half floppy, when it listens and answers.'], ['floppy', 'Floppy', 'A floppy when it listens and when an answer is ready.']],
+    () => settings.chirp ? settings.chirpSound : 'off', v => { setChirp(v); try { SpeechOut.prime(); if (settings.chirp) SpeechOut.chirp(1, settings.chirpSound); } catch (x) {} });      // it plays as you pick it
+  bindStops('crtColor', [['amber', 'Amber', 'Warm, like an old terminal.'], ['green', 'Green', 'Like an older terminal.'], ['white', 'White', 'Plain and bright.'], ['eink', 'E-ink', 'Black on white, for e-paper.']],
+    () => settings.crt, v => saveSettings({ crt: v }));
+  { // on or off and nothing between: a switch
+    const el = S('optAnim'), show = () => el.setAttribute('aria-checked', settings.anim ? 'true' : 'false');
+    show(); el.onclick = () => { saveSettings({ anim: !settings.anim }); show(); };
+  }
   { // the take-back dial: five stops (session 18)
-    const el = S('graceDial'), stops = [0, 500, 1000, 2000, 3000];
-    const show = () => { el.style.setProperty('--fill', (el.value * 25) + '%'); const v = stops[+el.value];
-      el.parentNode.querySelector('.pval').textContent = v ? (v / 1000) + 's' : 'Off'; };
-    const at = stops.indexOf(+settings.graceMs); el.value = at < 0 ? 3 : at; show();
-    el.oninput = () => { show(); saveSettings({ graceMs: stops[+el.value] }); };
+    const stops = [0, 500, 1000, 2000, 3000], at = stops.indexOf(+settings.graceMs);
+    slide('graceDial', at < 0 ? 3 : at, v => stops[v] ? stops[v] / 1000 + 's' : 'Off', v => saveSettings({ graceMs: stops[v] }),
+      v => stops[v] ? 'Time to tap a message and stop it from sending.' : 'Messages go out at once.');
   }
   // the volume key that talks, in the Android shell only (APK 0.7 has App.setTalkKeys)
   if (window.App && typeof App.setTalkKeys === 'function' && S('talkKey')) {
-    S('talkKeyRow').hidden = false;
-    bindSeg('talkKey', 'k', 'talkKey');
+    S('talkKeyRow').hidden = S('talkBtnRow').hidden = false;
+    const tb = S('optTalk'), said = () => { tb.setAttribute('aria-checked', settings.talkBtn ? 'true' : 'false'); S('talkBtnRow').querySelector('.psays').textContent = settings.talkBtn ? 'The big button on the screen. The volume key works too.' : 'Hidden: hold the volume key to talk.'; };
+    said(); tb.onclick = () => { saveSettings({ talkBtn: !settings.talkBtn }); applySettings(); said(); };
     const push = () => { try { App.setTalkKeys(settings.talkKey || 'down'); } catch (e) {} };
     if (settings.talkKey !== 'up') settings.talkKey = 'down';   // "both" is gone: one key talks, the other confirms
-    push(); S('talkKey').addEventListener('click', () => setTimeout(push, 0));
+    const el = S('talkKey'), show = () => {                    // one or the other, neither is off: both words, the lit one counts
+      el.innerHTML = [['down', 'Down'], ['up', 'Up']].map(([k, t]) => `<span${settings.talkKey === k ? ' class="on"' : ''}>${t}</span>`).join('');
+      el.setAttribute('aria-label', 'Talk key: volume ' + settings.talkKey + '. Tap for the other');
+    };
+    show(); el.onclick = () => { saveSettings({ talkKey: settings.talkKey === 'up' ? 'down' : 'up' }); show(); push(); };
+    push();
   }
-  bindKbdSize();
-  bindShowParts();
-  bindChatSeg();                              // re-synced by app.js projectSeen on every project switch
+  bindKbd();
+
   bindPersona();
 
   S('forgetTok').onclick = () => {

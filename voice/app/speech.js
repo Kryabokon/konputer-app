@@ -5,12 +5,12 @@
 //   2. speechSynthesis — a real browser (the laptop, the test harness).
 //   3. nothing         — replies are still shown; speech is a convenience, never load-bearing.
 //
-// Voice, rate and pitch live here so the settings sheet and app.js share one source of
+// Voice and rate live here so the settings sheet and app.js share one source of
 // truth. Everything is guarded: a speech failure must never break a turn (see app.js).
 'use strict';
 
 const SpeechOut = (() => {
-  const st = { voice: '', rate: 1.05, pitch: 1.0, muted: false };
+  const st = { voice: '', rate: 1.05, muted: false };
   let idleCb = null;
 
   function native() {
@@ -62,7 +62,6 @@ const SpeechOut = (() => {
   // ---- settings ---------------------------------------------------------------
   function setVoice(name) { st.voice = name || ''; if (st.voice.startsWith('srv:')) return; if (has('setVoice')) try { Speech.setVoice(st.voice); } catch (e) {} }
   function setRate(r)     { st.rate  = +r || 1.0; if (has('setRate'))  try { Speech.setRate(st.rate); } catch (e) {} }
-  function setPitch(p)    { st.pitch = +p || 1.0; if (has('setPitch')) try { Speech.setPitch(st.pitch); } catch (e) {} }
   function setMuted(m)    { st.muted = !!m; if (m) stop(); }
   // Voice volume 0..1: the shell's TTS takes it per utterance, the browser per utterance too;
   // a shell older than setVolume ignores it (the phone's own volume still rules).
@@ -71,9 +70,9 @@ const SpeechOut = (() => {
   // Where the voice comes out: auto | speaker | phones. Only the Android shell can choose.
   function setOutput(o)   { st.output = o || 'auto'; if (has('setOutput')) { try { Speech.setOutput(st.output); } catch (e) {} } }
 
-  // Apply voice/rate/pitch to a browser utterance (the web tier's equivalent of the setters).
+  // Apply voice/rate to a browser utterance (the web tier's equivalent of the setters).
   function configure(u) {
-    u.rate = st.rate; u.pitch = st.pitch; u.volume = st.volume == null ? 1 : st.volume;
+    u.rate = st.rate; u.volume = st.volume == null ? 1 : st.volume;
     if (st.voice && web()) {
       const v = speechSynthesis.getVoices().find(x => x.name === st.voice);
       if (v) u.voice = v;
@@ -88,8 +87,7 @@ const SpeechOut = (() => {
     return false;                                // web tier is queued by app.js (it owns the queue)
   }
   function preview(text) {
-    if (st.output === 'phones' && has('headphones') && !Speech.headphones()) return;
-    if (st.voice.startsWith('srv:') && typeof SrvTTS !== 'undefined') { SrvTTS.stop(); SrvTTS.say(text, 'preview-' + Date.now(), st.voice.slice(4)); return; }
+    if (st.voice.startsWith('srv:') && typeof SrvTTS !== 'undefined') { SrvTTS.stop(); SrvTTS.say(text, 'preview-' + Date.now()); return; }
     if (native()) { try { (has('preview') ? Speech.preview : Speech.speak)(text); } catch (e) {} return; }
     if (web()) {
       try { speechSynthesis.cancel(); speechSynthesis.speak(configure(new SpeechSynthesisUtterance(text))); } catch (e) {}
@@ -124,28 +122,49 @@ const SpeechOut = (() => {
     if (document.hidden) { if (ctx.state === 'running') ctx.suspend().catch(() => {}); }
     else prime();
   });
-  // kind: 0 capture started, 1 answer ready, 2 agent out, 3 agent back. The caller's pips
-  // ([Hz, start s, ring s]) are synthesised: a hard attack, a bell-like decay and a second,
-  // out-of-tune partial for the metallic edge. The shell's system tone is only the fallback.
-  function chirp(kind, tones) {
-    if (st.output === 'phones' && has('headphones') && !Speech.headphones()) return;
+  // kind: 0 listening (the sound's first half), 1 answer ready (all of it), 2 agent out, 3 agent back (a few ticks).
+  // An old computer's drive, made here (v490): ticks of the head in a metal case, a floppy motor's buzz, a faint hum. All of it
+  // low, nothing from 2 kHz up to hurt at full volume. Three to try, the human keeps one. The shell's system tone is only the fallback.
+  const DRIVES = {
+    drive:  [{ ticks: [[.02, 5, .017, .9, 500]], buzz: [[.02, .09, 98, .3]] },
+             { ticks: [[.17, 7, .015, .8, 560], [.3, 1, 0, 1.33, 440]], buzz: [[.17, .14, 131, .3]] }, 1900],
+    half:   [{ ticks: [[.02, 8, .0115, .8, 430]], buzz: [[.02, .095, 87, .5]] },
+             { ticks: [[.17, 13, .0092, .75, 520], [.31, 1, 0, 1.2, 400]], buzz: [[.17, .13, 109, .5]] }, 1700],
+    floppy: [{ ticks: [[.02, 1, 0, 1.07, 430], [.115, 1, 0, .67, 470]], buzz: [[.02, .1, 98, .9]] },
+             { ticks: [[.17, 1, 0, 1.07, 460], [.31, 1, 0, 1.2, 420], [.19, 6, .0153, .35, 520]], buzz: [[.17, .14, 131, .9]] }, 1500]
+  };
+  const made = {};
+  function driveSound(name, kind) {
+    const key = name + kind; if (made[key]) return made[key];
+    const [one, two, top] = DRIVES[name] || DRIVES.half, r = ctx.sampleRate, W = 2 * Math.PI, S = Math.sin, rnd = () => Math.random() * 2 - 1;
+    const secs = kind === 1 ? .45 : kind === 0 ? .17 : .1, buf = ctx.createBuffer(1, Math.ceil(r * secs), r), d = buf.getChannelData(0);
+    const put = (at, len, f) => { const s0 = Math.floor(at * r), n = Math.floor(len * r); for (let i = 0; i < n && s0 + i < d.length; i++) d[s0 + i] += f(i / r, i / n); };
+    const tick = (at, g, f) => put(at, .035, t => g * Math.min(1, t / .0008) * (S(W * f * t) * Math.exp(-t / .006) + .6 * S(W * f * 2.7 * t) * Math.exp(-t / .003) + .5 * rnd() * Math.exp(-t / .0025)));
+    if (kind > 1) for (let i = 0; i < 3; i++) tick(.01 + i * .018, .8, kind === 2 ? 420 + 60 * i : 540 - 60 * i);
+    else {
+      put(0, secs, (t, x) => .03 * Math.min(1, t / .04) * Math.min(1, (1 - x) * 6) * (S(W * 120 * t) + .4 * rnd()));
+      for (const part of kind === 1 ? [one, two] : [one]) {
+        for (const [at, n, gap, g, f] of part.ticks) for (let i = 0; i < n; i++) tick(at + i * gap, g * (.75 + .25 * (i % 2)), f + 40 * (i % 3));
+        for (const [at, len, hz, g] of part.buzz) put(at, len, (t, x) => g * Math.min(1, t / .006) * Math.min(1, (1 - x) * 8) * (Math.pow(1 - (t * hz % 1), 3) * 1.6 - .4 + .12 * rnd()));
+      }
+    }
+    const c = 1 - Math.exp(-W * top / r);
+    for (let z = 0; z < 2; z++) { let y = 0; for (let i = 0; i < d.length; i++) { y += c * (d[i] - y); d[i] = y; } }
+    let m = 0, e = 0, n = 0;
+    for (const v of d) m = Math.max(m, Math.abs(v));
+    for (const v of d) if (Math.abs(v) > .05 * m) { e += v * v; n++; }
+    const g = Math.min((kind > 1 ? .05 : .08) / Math.sqrt(e / n), .4 / m);          // all of them equally loud
+    for (let i = 0; i < d.length; i++) d[i] *= g;
+    return made[key] = buf;
+  }
+  function chirp(kind, name) {
     try {
       if (!ctx) prime();
-      if (has('chirp') && (!ctx || ctx.state !== 'running' || !tones)) { Speech.chirp(kind || 0); return; }
+      if (has('chirp') && (!ctx || ctx.state !== 'running')) { Speech.chirp(kind || 0); return; }
       if (!ctx) return;
-      const t0 = ctx.currentTime;
-      const peak = Math.max(0.0002, 0.16 * (st.volume == null ? 1 : st.volume));
-      (tones || [[2210, 0, 0.045], [2950, 0.045, 0.09]]).forEach(([hz, at, len]) => {
-        [[1, 1, 'triangle'], [1.505, 0.45, 'sine']].forEach(([ratio, share, type]) => {
-          const o = ctx.createOscillator(), g = ctx.createGain(), a = t0 + at, z = a + len;
-          o.type = type; o.frequency.setValueAtTime(hz * ratio, a);
-          g.gain.setValueAtTime(0.0001, a);
-          g.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * share), a + 0.003);
-          g.gain.exponentialRampToValueAtTime(0.0001, z);
-          o.connect(g).connect(ctx.destination);
-          o.start(a); o.stop(z + 0.01);
-        });
-      });
+      const s = ctx.createBufferSource(), g = ctx.createGain();
+      s.buffer = driveSound(name, kind || 0); g.gain.value = st.volume == null ? 1 : st.volume;
+      s.connect(g).connect(ctx.destination); s.start();
     } catch (e) {}
   }
 
@@ -203,6 +222,6 @@ const SpeechOut = (() => {
   function onRoute(cb) { routeCb = cb; }
   function fireIdle() { if (idleCb) { try { idleCb(); } catch (e) {} } }
 
-  return { native, web, has, voices, current, setVoice, setRate, setPitch, setMuted, setVolume, setOutput, configure,
+  return { native, web, has, voices, current, setVoice, setRate, setMuted, setVolume, setOutput, configure,
            speak, preview, stop, speaking, prime, chirp, crackle, onIdle, onEvent, onRoute, fireIdle, state: st };
 })();

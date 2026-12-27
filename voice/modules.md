@@ -16,6 +16,9 @@ Write each marker on its own line. It is never spoken and never shown as text; t
 - The list is this session's own and temporary: the batch, collecting the app changes waiting
   on one confirm, not the project's to-do list (that is `context/next.md`).
 - `[[mod:tv]]`: the projector's volume dial, live.
+- `[[mod:sound path/in/project.wav | Name]]`: one sound as its wave, several stack up. Tap plays, drag jumps. WAV, MP3, OGG, M4A. The
+  file must be one the project lists: `reports/sounds/` works, an ignored folder such as `sandbox/` does not.
+- `[[mod:brains]]`: the sockets, who answers here, live. The same ones as in a held project.
 - `[[mod:dials]]`: the seven tone dials, live. `[[mod:dials humor detail]]`: only those.
 
 ## Multi-pick

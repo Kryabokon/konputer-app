@@ -1,7 +1,7 @@
 """What a turn did: how big each action was (the bar's columns), the action in plain words, and the files
 it changed with how much.
 
-weigh() turns one tool call into {'h': 2..8, 'k': f files, t terminal, w internet, 'files': [paths inside the project], 'edit': True, False or
+weigh() turns one tool call into {'h': 2..8, 'k': f changes a file, r only looks, t terminal, w internet, 'files': [paths inside the project], 'edit': True, False or
 None}. None: a shell command, where only the files' own times can say which it changed. No model, no writes.
 """
 import json
@@ -74,7 +74,14 @@ def weigh(name: str, inp: dict, project: str = '') -> dict:
     w, cmd = _weigh(name, inp, project), str((inp if isinstance(inp, dict) else {}).get('command') or '')
     far = name in ('WebFetch', 'WebSearch') or name.startswith(('mcp__claude-in-chrome', 'mcp__claude_ai')) or \
         (name == 'Bash' and w['h'] == RUN and bool(_FAR.search(cmd)))
-    return {**w, 'k': 'w' if far else 't' if name == 'Bash' and w['h'] == RUN else 'f'}
+    return {**w, 'k': 'w' if far else 't' if name == 'Bash' and w['h'] == RUN else 'f' if w['h'] >= EDIT else 'r'}
+
+
+MIND = 'ms'                                 # m a finished thought, s something said: blocks too, but no tool calls
+
+
+def thought(secs: float) -> str:
+    return f'Thought for {int(secs)} second' + ('' if int(secs) == 1 else 's') if secs >= 1 else 'Thought about it'
 
 
 def size(name: str, inp: dict, w: dict) -> int:
@@ -163,26 +170,38 @@ LANES = 3
 WAIT = 10                                   # seconds without a new action that make one gray block
 
 
+def _slot(a: dict) -> int:
+    return int(((a.get('at') or 0) - (a.get('from') or 0)) // WAIT)
+
+
 def _order(acts: list) -> list:
-    """The actions by task, tasks in the order they began. A task is what Claude did between two things it said."""
+    """The actions in columns of WAIT seconds, counted from the message their turn began with. An act has 'at', 'turn' (which one) and
+    'from' (when that began; None in a helper, whose quiet time is not drawn)."""
     by = {}
     for a in acts:
-        by.setdefault(a.get('task'), []).append(a)
+        by.setdefault((a.get('turn'), _slot(a)), []).append(a)
     return list(by.values())
 
 
 def tasks(acts: list) -> list:
-    """A column per task: [blocks, gray before its first action, gray after it]. blocks is a letter per action in order, its kind,
-    a capital when it failed; gray counts WAIT seconds each."""
-    out = []
+    """A column for every WAIT seconds in which something finished: [blocks, gray before it, 0]. blocks is a letter per action in order,
+    its kind, a capital when it failed; gray counts the empty stretches since the column before."""
+    out, last = [], {}
     for g in _order(acts):
-        w = [int((a.get('wait') or 0) // WAIT) for a in g]
-        out.append([''.join(a['k'].upper() if a.get('bad') else a['k'] for a in g), w[0], sum(w[1:])])
+        turn, n = g[0].get('turn'), _slot(g[0])
+        gray = max(0, n - last.get(turn, -1) - 1) if g[0].get('from') is not None else 0
+        last[turn] = n
+        out.append([''.join(a['k'].upper() if a.get('bad') else a['k'] for a in g), gray, 0])
     return out
 
 
+def quiet_from(acts: list, since: float) -> float:
+    """When the next empty column began to count: the end of the last one with something in it."""
+    return since + (_slot(acts[-1]) + 1) * WAIT if acts else since
+
+
 def task(acts: list, i: int) -> dict:
-    """Task i in words: {'what': what Claude said it would do, or your message when it said nothing yet, 'acts': [[kind, failed, what]]}."""
+    """Column i in words: {'what': what Claude said it would do, or your message when it said nothing yet, 'acts': [[kind, failed, what]]}."""
     g = _order(acts)
     return {'what': reason(g[i][0].get('why') or '') or wish(g[i][0].get('asked') or ''), 'acts': [[a['k'], 1 if a.get('bad') else 0, a['t']] for a in g[i]]} if 0 <= i < len(g) else {}
 
@@ -216,23 +235,28 @@ _none = set()                                # commits with no record left, look
 
 def _log(path: Path, project: str) -> tuple:
     """One session or helper file: its tool calls by id, {id: (when, size, kind, failed, lines changed, what in plain words,
-    Claude's words before it, seconds since the one before, its task, your message)}, and what its messages used, {id: (when, tokens)}. Read again only when it grew."""
+    Claude's words before it, when its turn began, which turn, your message)}, and what its messages used, {id: (when, tokens)}. Read again only when it grew."""
     try:
         st = path.stat()
         key = (st.st_mtime, st.st_size)
         if _logs.get(str(path), (None,))[0] == key:
             return _logs[str(path)][1]
         from desk import asked_text, tool_line       # desk reads this module too
-        out, spent, said, asked, now, before, own = {}, {}, '', '', 0, 0.0, 'subagents' not in path.parts      # now: which task; before: when the last thing happened
+        out, spent, said, asked, now, before, back, begun, own = {}, {}, '', '', 0, 0.0, 0.0, None, 'subagents' not in path.parts      # now: which turn; begun: when; before: when the last thing happened; back: when the last answer came in
         with open(path, errors='replace') as f:
             for line in f:
+                if '"tool_result"' in line and '"type":"user"' in line:
+                    at = re.search(r'"timestamp": ?"([^"]+)"', line)
+                    back = stamp(at[1]) if at else back
                 if '"type":"user"' in line and '"tool_result"' not in line and '"isMeta":true' not in line:
                     said, now = '', now + 1          # a new message: what was said before it explains nothing after it
                     try:
                         ev = json.loads(line)
                     except ValueError:
                         continue
-                    before, asked = stamp(ev.get('timestamp')), asked_text(ev) or asked
+                    before = back = stamp(ev.get('timestamp'))
+                    begun = before or None if own else None
+                    asked = asked_text(ev) or asked
                 use = '"tool_use"' in line or '"usage"' in line
                 if not use and '"is_error":true' not in line and '"is_error": true' not in line:
                     continue
@@ -247,13 +271,18 @@ def _log(path: Path, project: str) -> tuple:
                     if not isinstance(b, dict):
                         continue
                     if b.get('type') == 'text' and ev.get('type') == 'assistant' and (b.get('text') or '').strip():
-                        said, now = b['text'], now + 1
+                        said = b['text']
+                    if own and ev.get('type') == 'assistant' and (b.get('type') == 'thinking' or b.get('type') == 'text' and (b.get('text') or '').strip()):
+                        at, mind = stamp(ev.get('timestamp')), b['type'] == 'thinking'
+                        out[(m.get('id'), b['type'], ev.get('timestamp') if mind else said)] = (
+                            at, 0, 'm' if mind else 's', 0, 0, thought(at - max(before, back)) if mind and before else thought(0) if mind else 'Wrote to you', said, begun, f'{path.stem} {now}', asked)
+                        before = at
                     if b.get('type') == 'tool_use' and ev.get('type') == 'assistant':
                         name, inp = b.get('name') or '', b.get('input') or {}
                         w, at = weigh(name, inp, project), stamp(ev.get('timestamp'))
-                        wait, before = at - before if own and before else 0, at
+                        before = at
                         out[b.get('id')] = (at, w['h'], w['k'], 0, size(name, inp, w),
-                                            plain(w) if name == 'Bash' and not inp.get('description') else tool_line(name, inp), said, wait, f'{path.stem} {now}', asked)
+                                            plain(w) if name == 'Bash' and not inp.get('description') else tool_line(name, inp), said, begun, f'{path.stem} {now}', asked)
                     elif b.get('type') == 'tool_result' and b.get('is_error') and b.get('tool_use_id') in out:
                         out[b['tool_use_id']] = (*out[b['tool_use_id']][:3], 1, *out[b['tool_use_id']][4:])
     except OSError:
@@ -275,10 +304,14 @@ def span(files, project: str, t0: float, t1: float, words: bool = False) -> dict
         a, b = _log(f, project)
         got.update(a)
         spent.update(b)
-    did = sorted((a for a in got.values() if t0 < a[0] <= t1), key=lambda a: a[0])
-    acts = [{'k': a[2], 'bad': a[3], 't': a[5], 'why': a[6], 'wait': a[7], 'task': a[8], 'asked': a[9]} for a in did]
+    seen = sorted((a for a in got.values() if t0 < a[0] <= t1), key=lambda a: a[0])
+    did = [a for a in seen if a[2] not in MIND]
+    acts = [{'k': a[2], 'bad': a[3], 't': a[5], 'why': a[6], 'at': a[0], 'from': a[7], 'turn': a[8], 'asked': a[9]} for a in seen]
     return {'tasks': tasks(acts), 'beat': [list(a[1:4]) for a in did], 'top': biggest([a[4] for a in did]), **({'acts': acts} if words else {}),
             'tokens': int(sum(n for t, n in spent.values() if t0 < t <= t1))}
+
+
+BLOCKS = 3                                  # what a column is made of: 2 has looking, thoughts and words as blocks of their own, 3 is ten seconds wide
 
 
 def steps(project: str, logs, keep) -> dict:
@@ -294,14 +327,14 @@ def steps(project: str, logs, keep) -> dict:
         log = [x.split() for x in _git(project, 'log', f'-{PAST + 1}', '--format=%H %ct').splitlines()]
         new = {}
         for i, (h, at) in enumerate(log[:PAST]):
-            if 'tasks' in have.get(h, {}) or h in _none or time.time() - int(at) < 60:        # just made: its last lines may still be on their way
+            if have.get(h, {}).get('v') == BLOCKS or h in _none or time.time() - int(at) < 60:        # just made: its last lines may still be on their way
                 continue
             s = span(_files(logs), project, int(log[i + 1][1]) + 1 if i + 1 < len(log) else 0, int(at) + 1)
-            if h in have and s['beat'] != have[h].get('beat'):                   # saved before tasks were, and its records are going: all in one
+            if h in have and len(s['beat']) < len(have[h].get('beat') or []):    # its records are going: what was saved stays
                 old = have[h].get('beat') or []
-                new[h] = {**have[h], 'tasks': [[''.join(x[1].upper() if x[2] else x[1] for x in old), 0, 0]] if old else []}
+                new[h] = {'tasks': [[''.join(x[1].upper() if x[2] else x[1] for x in old), 0, 0]] if old else [], **have[h], 'v': BLOCKS}
             elif s['beat'] or s['tokens']:
-                new[h] = s
+                new[h] = {**s, 'v': BLOCKS}
             else:
                 _none.add(h)
         if new:
@@ -479,7 +512,7 @@ def selftest():
         for f in ('a.md', 'src/x.py', 'src/y.py'):
             Path(d, f).write_text('one\ntwo\nthree\n')
         w = lambda n, **k: weigh(n, k, d)  # noqa: E731
-        assert w('Read', file_path=d + '/a.md') == {'h': 2, 'k': 'f', 'files': ['a.md'], 'edit': False}
+        assert w('Read', file_path=d + '/a.md') == {'h': 2, 'k': 'r', 'files': ['a.md'], 'edit': False}
         assert w('Read', file_path='/etc/hosts')['files'] == []
         assert w('Edit', file_path=d + '/src/x.py', old_string='a', new_string='b') == {'h': 4, 'k': 'f', 'files': ['src/x.py'], 'edit': True}
         assert w('Write', file_path=d + '/n.py', content='l\n' * 200)['h'] == 7
@@ -487,8 +520,8 @@ def selftest():
                        ('git add . && git commit -m "x"', 8), ('git log --grep commit', 2), ('echo hi > a.md', 4), ('git -C /x commit -m y', 8), ("cat > a.md <<'E'\n; git commit\nE", 4)):
             assert w('Bash', command=cmd)['h'] == h, (cmd, w('Bash', command=cmd))
         assert weigh('Bash', None)['h'] == 3
-        assert [w('Bash', command=c)['k'] for c in ('python3 t.py', 'ls', 'curl -s https://x.org/a', 'curl http://127.0.0.1:1/', 'git commit -m x')] == ['t', 'f', 'w', 't', 'f']
-        assert weigh('WebSearch', {})['k'] == 'w' and weigh('Skill', {})['k'] == 'f'
+        assert [w('Bash', command=c)['k'] for c in ('python3 t.py', 'ls', 'curl -s https://x.org/a', 'curl http://127.0.0.1:1/', 'git commit -m x')] == ['t', 'r', 'w', 't', 'f']
+        assert weigh('WebSearch', {})['k'] == 'w' and weigh('Skill', {})['k'] == 'r'
         assert [read_weight(m) for m in ('claude-opus-5-6', 'claude-opus-5', 'claude-fable-5-2', 'claude-haiku-4-5-20251001', '')] == [.05, .1, .025, .1, .1]
         assert tokens({'input_tokens': 2, 'cache_read_input_tokens': 1000, 'output_tokens': 8}, 'claude-opus-5-6') == 60
         h = Path(d, 'agent.jsonl')
@@ -502,13 +535,13 @@ def selftest():
         h2 = Path(d, 'agent2.jsonl')
         h2.write_text(use('a', 1, 'Read') + '\n' + use('d', 2, 'Read'))
         t = stamp('2026-12-24T10:00:00Z')
-        assert span([h, h2, Path(d, 'gone')], '', t, t + 5) == {'tasks': [['ff', 0, 0], ['T', 0, 0]], 'beat': [[2, 'f', 0], [2, 'f', 0], [3, 't', 1]], 'top': -1, 'tokens': 0}, span([h, h2], '', t, t + 5)
+        assert span([h, h2, Path(d, 'gone')], '', t, t + 5) == {'tasks': [['rr', 0, 0], ['T', 0, 0]], 'beat': [[2, 'r', 0], [2, 'r', 0], [3, 't', 1]], 'top': -1, 'tokens': 0}, span([h, h2], '', t, t + 5)
         tell = lambda s, t: json.dumps({'type': 'assistant', 'timestamp': f'2026-12-24T10:00:0{s}Z', 'message': {'content': [{'type': 'text', 'text': t}]}, 'usage': 0})  # noqa: E731
         h.write_text('\n'.join([tell(1, 'Look.\n\n**It reads** the wrong spot. I fix it.'), use('p', 2, 'Edit', file_path='/x/a.py', new_string='a\nb'), use('q', 3, 'Write', file_path='/x/b.py', content='a\n' * 9),
                                 '{"type":"user","message":{"content":"next"}}', use('r', 4, 'Bash', command='python3 t.py', description='Run the test')]))
         got = span([h], '', t, t + 5, words=True)
-        assert got['top'] == 1 and got['tasks'] == [['ff', 0, 0], ['t', 0, 0]], got
-        assert task(got['acts'], 0) == {'what': 'It reads the wrong spot. I fix it.', 'acts': [['f', 0, 'Editing a.py'], ['f', 0, 'Writing b.py']]} and task(got['acts'], 1)['what'] == '"next"' and task(got['acts'], 2) == {}, got
+        assert got['top'] == 1 and got['tasks'] == [['sff', 0, 0], ['t', 0, 0]], got
+        assert task(got['acts'], 0) == {'what': 'It reads the wrong spot. I fix it.', 'acts': [['s', 0, 'Wrote to you'], ['f', 0, 'Editing a.py'], ['f', 0, 'Writing b.py']]} and task(got['acts'], 1)['what'] == '"next"' and task(got['acts'], 2) == {}, got
         assert biggest([]) == biggest([0, 0]) == -1 and reason('') == '' and len(reason('x' * 900)) == 220
         h.write_text(json.dumps(one) + '\n' + json.dumps(one))
         h2.write_text(json.dumps(one))
@@ -516,11 +549,13 @@ def selftest():
         h2.unlink()
         h.unlink()
         o = lambda a, b, on, *t: {'t0': a, 't1': b, 'running': on, 'acts': list(t)}  # noqa: E731
-        x = lambda at, k, n, wait=0, **m: {'at': at, 'k': k, 'task': n, 'wait': wait, **m}  # noqa: E731
-        got = beat([x(1, 'f', 1), x(5, 't', 1, 31, bad=True), x(20, 'f', 2, 12)], [o(2, 10, False, 3, 9), o(4, 4, True), o(-9, -5, False, -6)], 0)
-        assert got == [['fT', 0, 3, 1, 3], ['f', 1, 0, 0, 2]], got
-        assert beat([x(9, 'f', 1)], [o(12, 12, True)], 0) == [['f', 0, 0, 0, 1]] and beat([], [], 0) == [] and beat([], [o(1, 1, True)], 0) == [['', 0, 0, 0, 1]]
-        assert max(c[4] for c in beat([x(9, 'f', 1)], [o(i, i, True) for i in range(6)], 0)) == 7
+        x = lambda at, k, **m: {'at': at, 'k': k, 'turn': 0, 'from': 0, **m}  # noqa: E731
+        got = beat([x(1, 'f'), x(5, 't', bad=True), x(20, 'f')], [o(2, 10, False, 3, 9), o(4, 4, True), o(-9, -5, False, -6)], 0)
+        assert got == [['fT', 0, 0, 1, 3], ['f', 1, 0, 0, 2]], got
+        assert tasks([x(25, 'r'), x(3, 'f', turn=1), x(9, 'r', turn=1, **{'from': None}), x(47, 'm', turn=1)]) == [['r', 2, 0], ['fr', 0, 0], ['m', 3, 0]]
+        assert quiet_from([x(25, 'r')], 100) == 130 and quiet_from([], 100) == 100
+        assert beat([x(9, 'f')], [o(12, 12, True)], 0) == [['f', 0, 0, 0, 1]] and beat([], [], 0) == [] and beat([], [o(1, 1, True)], 0) == [['', 0, 0, 0, 1]]
+        assert max(c[4] for c in beat([x(9, 'f')], [o(i, i, True) for i in range(6)], 0)) == 7
         assert plain(w('Bash', command='grep -n a src/x.py a.md')) == 'Looking at x.py and 1 more' and plain(w('Bash', command='git commit -m x')) == 'Saving to git'
         acts = [w('Read', file_path=d + '/a.md'), w('Edit', file_path=d + '/src/x.py', new_string='q'), w('Bash', command='python3 fix.py src/y.py new.txt a.md')]
         assert [x['plus'] for x in changed(d, acts, 1)] == [None] * 3 and views(d) == 0          # no git: names only

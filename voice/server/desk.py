@@ -482,10 +482,11 @@ def activity(path, project: str = '', reach: int = 2 * 2**20) -> dict:
     """What a session is busy with, from the end of its file: the message it is working on,
     when that arrived, and the tool calls since — {'asked', 'since', 'steps', 'acts', 'said'}. acts are the
     same calls with their size and files (touch.weigh) and plain words; files only when the project is given. said: its last words.
-    An act has 'at', 'wait' (seconds since the one before), 'task' (a number, new with everything Claude says), 'n' (lines changed), 'why' (what Claude said before it) and, when it went wrong, 'bad'; 'spent' is what the turn's own messages used (touch.tokens).
+    An act has 'at', 'from' (when the turn began), 'n' (lines changed), 'why' (what Claude said before it) and, when it went wrong, 'bad'; 'spent' is what the turn's own messages used (touch.tokens).
+    beats: the same acts with every thought and message between them, in order.
     Pictures make a turn's lines huge, so when its message is not in the last 2 MB it looks further back."""
-    asked, since, steps, acts, said, calls, spent = '', '', [], [], '', {}, {}
-    task, before = 0, 0.0                       # what it said last opens a new task; when the last thing happened
+    asked, since, steps, acts, beats, said, calls, spent = '', '', [], [], [], '', {}, {}
+    before, back = 0.0, 0.0                       # when the last thing happened, and when the last answer came in
     try:
         with open(path, 'rb') as f:
             size = os.path.getsize(path)
@@ -499,6 +500,7 @@ def activity(path, project: str = '', reach: int = 2 * 2**20) -> dict:
         except ValueError:
             continue
         if ev.get('type') == 'user' and calls:
+            back = touch.stamp(ev.get('timestamp')) or back
             for r in (ev.get('message') or {}).get('content') or []:
                 if isinstance(r, dict) and r.get('type') == 'tool_result' and r.get('is_error') and r.get('tool_use_id') in calls:
                     calls[r['tool_use_id']]['bad'] = True
@@ -506,8 +508,8 @@ def activity(path, project: str = '', reach: int = 2 * 2**20) -> dict:
             t = asked_text(ev)
             if t:
                 asked, since, steps = t, ev.get('timestamp') or '', []
-                acts, said, calls, spent = [], '', {}, {}
-                task, before = 0, touch.stamp(since)
+                acts, beats, said, calls, spent = [], [], '', {}, {}
+                before = back = touch.stamp(since)
         elif ev.get('type') == 'assistant':
             m = ev.get('message') or {}
             if m.get('usage'):
@@ -518,14 +520,20 @@ def activity(path, project: str = '', reach: int = 2 * 2**20) -> dict:
                     w = touch.weigh(name, inp, project)
                     steps.append(tool_line(name, inp))
                     at = touch.stamp(ev.get('timestamp'))
-                    wait, before = at - before if before else 0, at
-                    acts.append({'asked': asked, 'task': task, 'wait': wait, 't': touch.plain(w) if name == 'Bash' and not inp.get('description') else steps[-1], 'at': at, 'n': touch.size(name, inp, w), 'why': said, **w})
+                    before = at
+                    acts.append({'asked': asked, 'from': touch.stamp(since) or None, 't': touch.plain(w) if name == 'Bash' and not inp.get('description') else steps[-1], 'at': at, 'n': touch.size(name, inp, w), 'why': said, **w})
+                    beats.append(acts[-1])
                     calls[b.get('id')] = acts[-1]
                 elif isinstance(b, dict) and b.get('type') == 'text' and (b.get('text') or '').strip():
-                    said, task = b['text'].strip(), task + 1
+                    said = b['text'].strip()
+                if isinstance(b, dict) and (b.get('type') == 'thinking' or b.get('type') == 'text' and (b.get('text') or '').strip()):
+                    at, mind = touch.stamp(ev.get('timestamp')), b['type'] == 'thinking'
+                    beats.append({'asked': asked, 'from': touch.stamp(since) or None, 'at': at, 'why': said,
+                                  'k': 'm' if mind else 's', 't': touch.thought(at - max(before, back) if before else 0) if mind else 'Wrote to you'})
+                    before = at
     if not since and size > reach and reach < 32 * 2**20:
         return activity(path, project, reach * 4)
-    return {'asked': asked, 'since': since, 'steps': steps, 'acts': acts, 'said': said, 'spent': sum(spent.values())}
+    return {'asked': asked, 'since': since, 'steps': steps, 'acts': acts, 'beats': beats, 'said': said, 'spent': sum(spent.values())}
 
 
 def asked_text(ev) -> str:

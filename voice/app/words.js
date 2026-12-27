@@ -41,10 +41,11 @@ function wordEngine(data) {
       const after = new Map(follows), score = w => n(w) + 400 * (after.get(w) || 0), ends = [];
       let a = 0, b = order.length;
       while (a < b) { const m = (a + b) >> 1; if (order[m] < low) a = m + 1; else b = m; }
-      for (; a < order.length && order[a].startsWith(low); a++) if (order[a] !== low && score(order[a])) ends.push(order[a]);
+      for (; a < order.length && order[a].startsWith(low); a++) if (order[a] !== low && (score(order[a]) || low.length > 2)) ends.push(order[a]);      // a word never used here still counts, last
       ends.sort((x, y) => score(y) - score(x) || x.length - y.length || (x < y ? -1 : 1));
       const put = fix(word);
-      out = [...(put ? [put] : []), ...(n(low) && low.length > 1 ? [low] : []), ...ends];
+      const sure = put && (n(put.toLowerCase()) || own(data.fixed, low));      // a rare word is a worse guess than the end of the one being typed
+      out = [...(sure ? [put] : []), ...(n(low) && low.length > 1 ? [low] : []), ...ends.slice(0, 3), ...(put ? [put] : [])];
     }
     return [...new Set(out.map(w => cap(w === 'i' ? 'I' : w, word)))].slice(0, 3);
   }

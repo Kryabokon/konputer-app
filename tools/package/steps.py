@@ -149,7 +149,7 @@ def pair(origin):
         q.print_ascii(invert=True)
     except ImportError:
         pass
-    print(f'  {link}\n  Works once, within five minutes.')
+    print(f'  {link}\n  Works once, within half an hour.')
 
 
 def home_origin():

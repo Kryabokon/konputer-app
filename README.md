@@ -64,4 +64,3 @@ Read this before you install.
 ## License
 
 MIT, see `LICENSE`. The optional reading voice uses Piper (GPL-3), and its training data has a research licence. Neither is included here.
-The end of a spoken turn is detected with Smart Turn by pipecat-ai (BSD-2-Clause), which is downloaded, not included.
