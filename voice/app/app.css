@@ -1104,7 +1104,7 @@ body.fullscreen #clock { font-size: var(--fs-2); letter-spacing: .1em; color: va
   text-shadow: 0 0 6px color-mix(in srgb, var(--ph) 50%, transparent); }
 body.fullscreen #batt { width: 32px; height: 17px; color: var(--fg-soft); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--ph) 50%, transparent)); }
 
-/* the tutorial (tour.js): a first opening shows an empty chat, so the real one steps aside */
+/* the rehearsal of a first opening (tour.js) shows an empty chat, so the real one steps aside */
 body.touring :is(#log, .pastlog) > :not(.tour) { display: none !important; }
 
 /* ---- session 17: all activity on one line, in the header right of the project name --------
@@ -1161,6 +1161,7 @@ body:has(#pickerPanel:not([hidden])):has(#termKbd:not([hidden])) #pickerPanel { 
 #draftWords { display: none; }
 .composer.drafting.keys #draftWords { display: flex; grid-row: 3; grid-column: 3; align-self: stretch; min-width: 0; border: 1px solid var(--line-2); background: var(--surface); touch-action: none; }
 .composer.drafting.keys #send { grid-column: 4; }
+.first .brain-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); } .first-home { margin: 0; color: var(--fg-dim); } .first-home b { color: var(--ph); font-weight: 400; overflow-wrap: anywhere; } .brain.open { border-color: var(--ph); }
 @media (hover: hover) and (pointer: fine) { .composer.drafting.keys #draftWords { display: none; } .composer.drafting.keys #send { grid-column: 3 / -1; } }      /* a mouse and real keys: no suggestions (the human, session 35) */
 #draftWords button { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--fg-soft); font-size: var(--fs-0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #draftWords button:nth-child(2) { color: var(--ph); border: solid var(--line-2); border-width: 0 1px; }

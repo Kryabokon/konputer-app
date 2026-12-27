@@ -3,7 +3,7 @@
 'use strict';
 
 const SETTINGS_KEY = 'comms.settings';
-// a phone that has never run the app (read before anything below saves): tour.js starts the tutorial
+// a phone that has never run the app (read before anything below saves): tour.js shows the first screen
 const FIRST_OPEN = (() => { try { return localStorage.getItem(SETTINGS_KEY) === null; } catch (e) { return false; } })();
 
 // Self-test only: /?selftest=1&settings=<urlencoded json> seeds the stored settings BEFORE

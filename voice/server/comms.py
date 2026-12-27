@@ -712,9 +712,9 @@ _DOES_ASK = re.compile(r"^(?:(?:computer|konputer)[,\s]+)?what (?:does|do) (.+?)
 _TOUR_ASK = re.compile(r"^(?:(?:computer|konputer)[,\s]+)?(?:please\s+)?(?:(?:can|could) you\s+)?(?:show me around|"
                        r"give me a tour|(?:a\s+)?tour(?: of the app)?|walk me through (?:the )?(?:app|screen|ui)|"
                        r"what(?:'s| is) (?:on )?(?:the |this )?screen)[\s?.!]*$", re.I)
-# the full walkthrough the phone runs itself (app/tour.js)
-_TUTORIAL = re.compile(r"^(?:(?:computer|konputer)[,\s]+)?(?:please\s+)?(?:(?:start|show|run|open|play|give me)\s+)?(?:(?:the|a|me the)\s+)?"
-                       r"(?:(?:full\s+)?tutorial|first (?:run|opening|time)(?: tutorial)?|first app opening)(?:\s+please)?[\s.!?]*$", re.I)
+# "first time": the rehearsal of the first opening, which the phone runs itself (app/tour.js). There is no tutorial (decision 127)
+_FIRST_TIME = re.compile(r"^(?:(?:computer|konputer)[,\s]+)?(?:please\s+)?(?:(?:start|show|run|open|play|give me)\s+)?(?:(?:the|a|me the)\s+)?"
+                       r"(?:first (?:run|opening|time)|first app opening)(?:\s+please)?[\s.!?]*$", re.I)
 _TOUR_IDS = ('projBtn', 'muteBtn', 'gear', 'statusline', 'log', 'clip', 'wrapBtn', 'text', 'send', 'talk')
 _UI_STOP = {'the', 'a', 'an', 'my', 'this', 'that', 'button', 'icon', 'thing', 'option', 'setting', 'control',
             'one', 'please', 'it', 'to', 'of', 'for', 'in', 'on', 'app'}
@@ -4927,20 +4927,28 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 1000)) or b'{}')
                 b = str(body.get('id', ''))
                 back = body.get('background')
+                key = str(body.get('key') or '').strip()
+                first = body.get('first') is True
             except (ValueError, AttributeError, TypeError):
-                b, back = '', None
+                b, back, key, first = '', None, '', False
             if back in ('', 'local') and (not back or brain_have('local')):
                 background_set(bool(back))
                 log_turn('brain', f'background -> {back or "off"}', 0.0)
                 self._json(200, brains_report())
                 return
+            if key:                                   # a Gemini or Groq key from the first screen: kept like "gemini key ...", never logged
+                if b not in cloud.PROVIDERS or not re.fullmatch(r'[\x21-\x7e]{20,300}', key):
+                    self._json(400, {'error': 'That does not look like a key. Copy it again from the page.'})
+                    return
+                cloud.set_key(STATE_DIR, b, key)
+                cloud.drop_cache()
             if b not in BRAINS or not brain_have(b):
                 self._json(400, {'error': 'no such brain here'})
                 return
             if working():                             # the running turn still belongs to the one before
                 self._json(409, {'error': 'It is still working. Switch when it is done.'})
                 return
-            brain_set(b)
+            brain_set(b, first)
             log_turn('brain', f'{project_name()} -> {b}', 0.0)
             self._json(200, brains_report())
             return
@@ -5475,7 +5483,7 @@ class Handler(BaseHTTPRequestHandler):
                 say(pa); end_turn(rec, 'persona'); self._sse('done', {'kind': 'persona', 'persona': get_persona()})
                 log_turn('persona', transcript, time.monotonic() - started, verbosity)
                 return
-            if not skip and _TUTORIAL.match(transcript.strip()):
+            if not skip and _FIRST_TIME.match(transcript.strip()):
                 self._sse('tutorial', {})
                 end_turn(rec, 'guide'); self._sse('done', {'kind': 'guide'})
                 log_turn('guide', transcript, time.monotonic() - started, verbosity)
@@ -6033,7 +6041,7 @@ def feed_stamp(sid: str) -> str:
 # really has is a chip; the rest is behind one empty socket, with the line that adds it. Signing in stays the human's own step.
 BRAINS = {'claude': 'Claude', 'opencode': 'OpenCode', 'gemini': 'Gemini', 'groq': 'Groq', 'local': 'Local'}
 BRAIN_ADD = {
-    'claude': ('With a Claude plan. Paste this on your computer, then run claude once and log in.', 'curl -fsSL https://claude.ai/install.sh | bash'),
+    'claude': ('With a Claude plan. Paste this on your computer, then sign in here.', 'curl -fsSL https://claude.ai/install.sh | bash'),
     'opencode': ("With another AI's key. Paste this on your computer, then run opencode auth login.", 'curl -fsSL https://opencode.ai/install | bash'),
     'local': ('Free and private, on this computer. Paste this there, then run ollama pull llama3.2:3b.', 'curl -fsSL https://ollama.com/install.sh | sh'),
     'gemini': ('Get a key at aistudio.google.com, then type it here in the chat as: gemini key, and the key.', ''),
@@ -6075,11 +6083,22 @@ def brains_report() -> dict:
     return {'now': now, 'router': router_mode(), 'background': 'local' if background_on() else '', 'effort': current_effort() or 'default',
             'claude': models_report(), 'slots': {k: v for k, v in slots.items() if k in have},
             'have': [{'id': b, 'name': BRAINS[b]} for b in have],
+            'folder': re.sub(rf'^{re.escape(str(Path.home()))}(?=/|$)', '~', str(HOME_PROJECT['PROJECT_DIR'])),
+            'chosen': BRAIN_CHOSEN.exists(),            # the first screen (tour.js) was answered, here or in another browser
+            'all': [{'id': b, 'name': BRAINS[b], 'have': b in have, 'how': BRAIN_ADD[b][0], 'line': BRAIN_ADD[b][1]} for b in BRAINS],
             'add': [{'id': b, 'name': BRAINS[b], 'how': BRAIN_ADD[b][0], 'line': BRAIN_ADD[b][1]} for b in BRAINS if b not in have]}
 
 
-def brain_set(b: str):
-    """Hands this project to that brain."""
+BRAIN_CHOSEN = STATE_DIR / 'brain-chosen'
+
+
+def brain_set(b: str, everywhere: bool = False):
+    """Hands this project to that brain. everywhere (the first screen): it is also what projects made later start with."""
+    BRAIN_CHOSEN.touch()
+    if everywhere:
+        ROUTER_FILE.write_text('local-only' if b == 'local' else 'claude')
+        ENGINE_FILE.write_text('opencode' if b == 'opencode' else engines.DEFAULT)
+        CLOUD_PROVIDER_FILE.write_text(b if b in cloud.PROVIDERS else 'claude')
     if b == 'local':
         set_router('local-only')
         return

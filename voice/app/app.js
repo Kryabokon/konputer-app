@@ -302,13 +302,13 @@ function guideStrip(text) {
       const v = guideId(raw);
       if (ids.indexOf(v) < 0) ids.push(v);
       // chain: an a>b>c walk is stepped on a timer, never fired all at one spot
-      points.push({ id: v, at: out.replace(/^\s+/, '').length, chain: parts.length > 1 });
+      points.push({ id: v, at: out.length, chain: parts.length > 1 });
     }
   }
   out = (out + t.slice(last)).replace(GUIDE_CUT_RE, '');
-  // the tidy-up below moves the text by a character or two; the points stay close enough
-  const clean = out.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;:!?])/g, '$1').trim();
-  for (const q of points) q.at = Math.min(q.at, clean.length);
+  // the same tidy-up on the text before a marker says where it ends up: right after the word before it (session 35)
+  const tidy = x => x.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;:!?])/g, '$1').trim(), clean = tidy(out);
+  for (const q of points) q.at = Math.min(tidy(out.slice(0, q.at)).length, clean.length);
   return { text: clean, ids, points };
 }
 let uiMap = null, uiMapP = null, uiNames = {};
@@ -921,7 +921,7 @@ function pickChoose(li, held) {
   buzz('tick');
   if (li.dataset.act) { sdAct(li.dataset.act); return; }   // a shut down choice runs here
   const text = li.textContent.trim();
-  if (li.closest('.tour')) { tourPick(text); return; }   // the tutorial is answered on the phone
+  if (li.closest('.tour')) { tourPick(text); return; }   // the rehearsal is answered on the phone
   if (CLEAR_WORDS.test(text)) { quiet(); SpeechOut.prime(); clearDesk(); return; }   // a clear offer runs the clear
   li.dataset.at = new Date().toTimeString().slice(0, 5);   // the record is on the button (session 18)
   const host = li.closest('#log > *');
@@ -2537,7 +2537,7 @@ async function sendTurn(body, contentType, opts) {
         else if (ev === 'files') { fileTurn = true; fileBrowser(d.dir || '', d.reveal || '', d); }   // show / where is / open / rename / delete
         else if (ev === 'commands') { fileTurn = true; liveDrop(); commandsBox(d.text || ''); }
         else if (ev === 'skills') { fileTurn = true; skillsBox(d.reveal || '', d.scope || ''); }
-        else if (ev === 'tutorial') setTimeout(() => { if (typeof tourStart === 'function') tourStart(); }, 400);
+        else if (ev === 'tutorial') setTimeout(() => { if (typeof firstStart === 'function') firstStart(true); }, 400);
         else if (ev === 'demo') animList(replyEl);             // "test the animations"
         else if (ev === 'doc') {                              // "show me X": the whole file, not read out
           const b = bubble('comp doc', d.code ? '' : d.text); if (d.code) b.textContent = d.text;
@@ -2745,6 +2745,7 @@ function stripPlaces(ws, mine) {                   // -> six of {key, w, who} or
 function widgetPin(raw) {
   const pin = $('widgetPin'); if (!pin) return;
   pin._raw = Array.isArray(raw) ? raw : [];
+  if (pin._raw.length && typeof whatIs === 'function') setTimeout(whatIs, 0, 'widget');      // the first one ever explains itself (tour.js)
   if (pin._moving) return;                         // one is in the hand: drawn when it is let go
   const ws = [listsWidget(pin._raw), checksWidget(pin._raw), ...pin._raw.filter(w => w.part !== 'checklist')].filter(Boolean);
   const mine = (settings.stripSlots || {})[currentProject] || {};
@@ -4392,6 +4393,7 @@ function graceWait(contentType, text) {
 async function dispatch(body, contentType, text) {
   if (draftInto && contentType === 'audio/wav') { await draftInsert(body); return; }
   if (!(typeof body === 'string' && body.includes('"pick":true'))) logPin();     // your own words; a tapped choice leaves the chat where it is
+  if (typeof tourOn !== 'undefined' && tourOn) tourEnd(true);      // your own words end the first screen, or the message would be hidden behind it
   closeOpenPicks();
   const said = shownProject || '';         // the project it was said in, even if you switch during the wait
   if (!graceSkip(body, contentType, text)) {
@@ -4626,7 +4628,7 @@ function historyMerge(now) {
 }
 async function loadHistoryNow(quiet, last) {
   if (!token) return;
-  if (typeof tourOn !== 'undefined' && tourOn) return;   // the tutorial has the chat; it redraws when done
+  if (typeof tourOn !== 'undefined' && tourOn) return;   // the first screen has the chat; it redraws when done
   if (!quiet) setStatus('loading log…');
   try {
     const r = await fetch('/api/transcript', { headers: { 'X-Voice-Token': token } });
@@ -4648,7 +4650,7 @@ async function loadHistoryNow(quiet, last) {
       setStatus('ready'); return;
     }
     histKey = key; histMark = null; histDrawn = []; histOlderN = olderTurns.length;
-    const onWay = sameChat ? [...logEl.children].filter(n => n.matches(ON_ITS_WAY)) : [];
+    const onWay = sameChat ? [...logEl.children].filter(n => n.matches(ON_ITS_WAY + ', .what')) : [];
     logWipe();
     for (const t of olderTurns) drawTurn(t);
     histFirst = first;
@@ -5722,6 +5724,7 @@ function beamWait(on) { $('actStrip').toggleAttribute('data-wait', !!on); }
       g.globalAlpha = .8; for (let l = 0; l < many; l++) if (out >> l & 1) g.fillRect(0, h - many * 5 + l * 5, w, 2);
       return;
     }
+    if (!rest && beamOwn(beamCols) && typeof whatIs === 'function') setTimeout(whatIs, 0, 'bar');      // its first real work: it says what it is (tour.js)
     const all = rest ? beamLeft : [...beamCols, ['', 0, beamIdle(), 0, 0]];                  // the last one: waiting right now
     const lanes = 32 - Math.clz32(all.reduce((m, c) => m | c[4], 0)), foot = lanes ? h - 3 - lanes * 3 : h - 2, rows = Math.max(1, Math.min(ROWS, Math.floor((foot - 1) / TALL)));
     const lay = layFold(taskLay(all, rows, WIDE, GAP, true), w, rows), off = Math.min(0, w - lay.w), newest = lay.cols.reduce((m, c) => c.s[0] === '.' ? m : c.i, -1);
@@ -6341,14 +6344,14 @@ const Sounds = (() => {
 })();
 // Signing in to Claude Code (session 35): konputer runs its own login on the computer, this opens the page and hands back the
 // code. The code goes to /api/signin and nowhere else, so it is never a message.
-function signinDraw(m, fit) {
+function signinDraw(m, fit, o = {}) {              // o: the first screen's own ask and done, and whether it only pretends (tour.js)
   const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
   const say = el('p', 'set-say'), row = el('div', 'signin-row');
-  const ask = body => fetchJSON('/api/signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null).then(j => j || { error: 'Konputer did not answer.' });
+  const ask = o.ask || (body => fetchJSON('/api/signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)  .then(j => j || { error: 'Konputer did not answer.' }));
   const show = (text, ...parts) => { say.textContent = text; row.replaceChildren(...parts); fit(); };
   const btn = (text, go) => { const b = el('button', 'mini', text); b.type = 'button'; b.onclick = e => { e.stopPropagation(); buzz('tick'); go(); }; return b; };
   const first = (text = 'Claude is signed out on the computer.') => show(text, btn('Sign in', begin));
-  const done = () => show('Signed in. Say it again and Claude answers.');
+  const done = o.done || (() => show('Signed in. Say it again and Claude answers.'));
   async function begin() {
     show('Getting the page\u2026'); const j = await ask({ do: 'start' }); if (!j.url) return first(j.error);
     const box = el('input', ''); box.type = 'text'; box.placeholder = 'paste the code'; box.autocomplete = 'off'; box.autocapitalize = 'off'; box.spellcheck = false; box.setAttribute('aria-label', 'the code from the sign-in page');
@@ -6358,7 +6361,7 @@ function signinDraw(m, fit) {
       if (r.on) done(); else if (r.over) first(r.error); else { say.textContent = r.error; fit(); }
     };
     box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); send(); } };
-    show('Open the page, sign in, copy the code it gives and paste it here.', linkEl(j.url), box, btn('Send', send));
+    show(o.pretend ? 'The real one has a link to the sign-in page here, and you paste its code. In this rehearsal any word will do.' : 'Open the page, sign in, copy the code it gives and paste it here.', ...(o.pretend ? [] : [linkEl(j.url)]), box, btn('Send', send));
   }
   m.append(say, row); show('Looking\u2026');
   ask({ do: 'state' }).then(j => { if (j.on) done(); else first(j.error); });
