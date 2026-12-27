@@ -19,7 +19,7 @@ It is one small server and one web page. There is no konputer cloud, no account 
 
 ## Install
 
-    curl -fsSL https://github.com/Kryabokon/konputer-app/releases/latest/download/get | sh
+    curl -fsSL https://kryabokon.github.io/konputer | sh
 
 It asks nothing: it puts konputer in `~/konputer`, with a `projects` folder inside, for typing only, and ends with a link that works once.
 On a home network it opens a door there, which every visitor needs a key for. For this computer only: `| sh -s -- --where here`.
